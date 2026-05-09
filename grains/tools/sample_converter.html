@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Melon-Granular Sample Converter</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0a0a0f; --surface: #14141f; --surface2: #1e1e2e;
+  --border: #2a2a3e; --text: #e0e0f0; --dim: #8888aa;
+  --accent: #6366f1; --accent2: #818cf8; --green: #22c55e;
+  --red: #ef4444; --cyan: #06b6d4; --yellow: #eab308;
+  --orange: #f97316; --purple: #a855f7;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Inter',sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
+.container { max-width:960px; margin:0 auto; padding:24px; }
+h1 { font-size:1.6rem; font-weight:700; background:linear-gradient(135deg,var(--accent),var(--cyan)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; margin-bottom:4px; }
+.subtitle { color:var(--dim); font-size:.85rem; margin-bottom:24px; }
+.drop-zone { border:2px dashed var(--border); border-radius:16px; padding:48px 24px; text-align:center; cursor:pointer; transition:all .3s; background:var(--surface); position:relative; }
+.drop-zone:hover, .drop-zone.drag-over { border-color:var(--accent); background:var(--surface2); }
+.drop-zone h3 { font-size:1.1rem; margin-bottom:8px; }
+.drop-zone p { color:var(--dim); font-size:.8rem; }
+.drop-zone input { position:absolute; inset:0; opacity:0; cursor:pointer; }
+.samples-list { margin-top:20px; display:flex; flex-direction:column; gap:10px; }
+.sample-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; display:grid; grid-template-columns:1fr auto; gap:12px; align-items:center; transition:all .2s; }
+.sample-card:hover { border-color:var(--accent); }
+.sample-info { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.sample-name { font-weight:600; font-size:.95rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sample-name input { background:transparent; border:none; color:var(--text); font:inherit; font-weight:600; width:100%; outline:none; border-bottom:1px solid transparent; }
+.sample-name input:focus { border-bottom-color:var(--accent); }
+.sample-meta { display:flex; gap:12px; font-size:.75rem; color:var(--dim); }
+.sample-meta span { display:flex; align-items:center; gap:3px; }
+.sample-actions { display:flex; gap:6px; }
+.canvas-wrap { grid-column:1/-1; height:60px; background:var(--bg); border-radius:8px; overflow:hidden; position:relative; cursor:crosshair; }
+.canvas-wrap canvas { width:100%; height:100%; display:block; }
+.trim-handle { position:absolute; top:0; bottom:0; width:3px; background:var(--cyan); cursor:ew-resize; z-index:2; }
+.trim-handle::after { content:''; position:absolute; top:50%; transform:translateY(-50%); width:9px; height:24px; border-radius:3px; background:var(--cyan); left:-3px; }
+.trim-overlay { position:absolute; top:0; bottom:0; background:rgba(0,0,0,.55); pointer-events:none; }
+btn, .btn { display:inline-flex; align-items:center; gap:4px; padding:6px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface2); color:var(--text); font-size:.78rem; cursor:pointer; transition:all .2s; font-family:inherit; }
+.btn:hover { border-color:var(--accent); background:var(--accent); color:#fff; }
+.btn-sm { padding:4px 8px; font-size:.72rem; }
+.btn-danger:hover { background:var(--red); border-color:var(--red); }
+.btn-green:hover { background:var(--green); border-color:var(--green); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+.btn-primary:hover { background:var(--accent2); }
+.output-section { margin-top:24px; }
+.output-section h2 { font-size:1.1rem; margin-bottom:12px; }
+.budget-bar { background:var(--surface); border-radius:8px; padding:12px 16px; margin-bottom:16px; border:1px solid var(--border); }
+.budget-bar .bar { height:8px; background:var(--bg); border-radius:4px; overflow:hidden; margin:8px 0 4px; }
+.budget-bar .fill { height:100%; border-radius:4px; transition:width .4s; }
+.budget-bar .meta { display:flex; justify-content:space-between; font-size:.75rem; color:var(--dim); }
+.actions-row { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+.checkbox-row { display:flex; align-items:center; gap:8px; font-size:.82rem; color:var(--dim); margin-top:8px; }
+.checkbox-row input { accent-color:var(--accent); }
+.toast { position:fixed; bottom:24px; right:24px; padding:12px 20px; border-radius:10px; font-size:.85rem; background:var(--green); color:#fff; transform:translateY(80px); opacity:0; transition:all .3s; z-index:99; }
+.toast.show { transform:translateY(0); opacity:1; }
+@keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+.sample-card { animation:fadeIn .3s ease; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🌾 Melon-Granular Sample Converter</h1>
+  <p class="subtitle">Drop audio files → get a ready-to-flash <code>grains_samples.h</code></p>
+
+  <div class="drop-zone" id="dropZone">
+    <h3>Drop audio files here</h3>
+    <p>WAV, MP3, OGG, FLAC — any format your browser supports</p>
+    <p style="margin-top:6px;color:var(--accent);font-size:.78rem">Converts to 16-bit mono @ 44100Hz</p>
+    <input type="file" id="fileInput" multiple accept="audio/*">
+  </div>
+
+  <div class="checkbox-row">
+    <input type="checkbox" id="normalize" checked>
+    <label for="normalize">Normalize samples to -1dB</label>
+  </div>
+
+  <div class="samples-list" id="samplesList"></div>
+
+  <div class="output-section" id="outputSection" style="display:none">
+    <h2>Output</h2>
+    <div class="budget-bar">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span style="font-size:.85rem;font-weight:500">Memory Budget</span>
+        <span id="budgetText" style="font-size:.78rem;color:var(--dim)">0 / 882,000 samples</span>
+      </div>
+      <div class="bar"><div class="fill" id="budgetFill" style="width:0%;background:var(--green)"></div></div>
+      <div class="meta">
+        <span id="budgetBytes">0 KB in flash</span>
+        <span>Max budget: 20s (~882K samples)</span>
+      </div>
+    </div>
+    <div class="actions-row">
+      <button class="btn btn-primary" onclick="downloadHeader()">⬇ Download grains_samples.h</button>
+      <button class="btn btn-green" onclick="copyHeader()">📋 Copy to Clipboard</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const SAMPLE_RATE = 44100;
+const MAX_SAMPLES = 882000; // ~20 seconds of audio
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)({sampleRate: SAMPLE_RATE});
+let samples = [];
+
+// Drop zone
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('drag-over'); handleFiles(e.dataTransfer.files); });
+fileInput.addEventListener('change', e => handleFiles(e.target.files));
+
+async function handleFiles(files) {
+  for (const file of files) {
+    try {
+      const buf = await file.arrayBuffer();
+      const decoded = await audioCtx.decodeAudioData(buf);
+      // Mix to mono
+      let mono;
+      if (decoded.numberOfChannels === 1) {
+        mono = decoded.getChannelData(0);
+      } else {
+        const ch0 = decoded.getChannelData(0);
+        const ch1 = decoded.getChannelData(1);
+        mono = new Float32Array(ch0.length);
+        for (let i = 0; i < ch0.length; i++) mono[i] = (ch0[i] + ch1[i]) * 0.5;
+      }
+      // Resample to 44100 if needed
+      let resampled = mono;
+      if (decoded.sampleRate !== SAMPLE_RATE) {
+        const ratio = SAMPLE_RATE / decoded.sampleRate;
+        const newLen = Math.floor(mono.length * ratio);
+        resampled = new Float32Array(newLen);
+        for (let i = 0; i < newLen; i++) {
+          const srcIdx = i / ratio;
+          const i0 = Math.floor(srcIdx), i1 = Math.min(i0+1, mono.length-1);
+          const frac = srcIdx - i0;
+          resampled[i] = mono[i0] * (1-frac) + mono[i1] * frac;
+        }
+      }
+      const name = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_]/g, '_').substring(0, 24);
+      samples.push({ name, data: resampled, trimStart: 0, trimEnd: resampled.length, origLen: resampled.length });
+      renderSamples();
+    } catch(err) { showToast('Failed: ' + file.name, true); }
+  }
+}
+
+function renderSamples() {
+  const list = document.getElementById('samplesList');
+  list.innerHTML = '';
+  document.getElementById('outputSection').style.display = samples.length ? '' : 'none';
+
+  samples.forEach((s, idx) => {
+    const trimLen = s.trimEnd - s.trimStart;
+    const durMs = (trimLen / SAMPLE_RATE * 1000).toFixed(0);
+    const kb = (trimLen * 2 / 1024).toFixed(1);
+    const card = document.createElement('div');
+    card.className = 'sample-card';
+    card.innerHTML = `
+      <div class="sample-info">
+        <div class="sample-name"><input value="${s.name}" onchange="samples[${idx}].name=this.value.replace(/[^a-zA-Z0-9_]/g,'_')"></div>
+        <div class="sample-meta">
+          <span>📐 ${trimLen.toLocaleString()} samples</span>
+          <span>⏱ ${durMs}ms</span>
+          <span>💾 ${kb} KB</span>
+        </div>
+      </div>
+      <div class="sample-actions">
+        <button class="btn btn-sm" onclick="playSample(${idx})">▶</button>
+        <button class="btn btn-sm btn-danger" onclick="samples.splice(${idx},1);renderSamples()">✕</button>
+      </div>
+      <div class="canvas-wrap" id="cw${idx}">
+        <div class="trim-overlay" id="tol${idx}" style="left:0;width:0"></div>
+        <canvas id="cv${idx}"></canvas>
+        <div class="trim-overlay" id="tor${idx}" style="right:0;width:0"></div>
+        <div class="trim-handle" id="th0_${idx}" style="left:0"></div>
+        <div class="trim-handle" id="th1_${idx}" style="right:0"></div>
+      </div>`;
+    list.appendChild(card);
+    requestAnimationFrame(() => { drawWaveform(idx); setupTrim(idx); });
+  });
+  updateBudget();
+}
+
+function drawWaveform(idx) {
+  const s = samples[idx];
+  const cv = document.getElementById('cv'+idx);
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = cv.parentElement.getBoundingClientRect();
+  cv.width = rect.width * dpr; cv.height = rect.height * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  const step = Math.max(1, Math.floor(s.origLen / w));
+  ctx.fillStyle = '#0a0a0f'; ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle = '#6366f1'; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = 0; x < w; x++) {
+    const si = Math.floor(x / w * s.origLen);
+    let mn = 1, mx = -1;
+    for (let j = 0; j < step; j++) { const v = s.data[si+j]||0; mn=Math.min(mn,v); mx=Math.max(mx,v); }
+    ctx.moveTo(x, h/2 - mx * h/2); ctx.lineTo(x, h/2 - mn * h/2);
+  }
+  ctx.stroke();
+  // Trim region highlight
+  const x0 = s.trimStart / s.origLen * w, x1 = s.trimEnd / s.origLen * w;
+  ctx.fillStyle = 'rgba(99,102,241,.12)'; ctx.fillRect(x0,0,x1-x0,h);
+}
+
+function setupTrim(idx) {
+  const cw = document.getElementById('cw'+idx);
+  const h0 = document.getElementById('th0_'+idx);
+  const h1 = document.getElementById('th1_'+idx);
+  const ol = document.getElementById('tol'+idx);
+  const or2 = document.getElementById('tor'+idx);
+  if (!cw) return;
+  const s = samples[idx];
+  const w = () => cw.getBoundingClientRect().width;
+
+  function updateHandles() {
+    const ww = w();
+    const x0 = s.trimStart / s.origLen * ww;
+    const x1 = s.trimEnd / s.origLen * ww;
+    h0.style.left = x0 + 'px'; h1.style.left = x1 + 'px';
+    ol.style.width = x0 + 'px'; or2.style.left = x1 + 'px'; or2.style.width = (ww - x1) + 'px';
+  }
+  updateHandles();
+
+  function makeDrag(handle, setter) {
+    handle.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const rect = cw.getBoundingClientRect();
+      const move = ev => {
+        const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+        setter(Math.floor(frac * s.origLen));
+        updateHandles(); updateBudget();
+      };
+      const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); renderSamples(); };
+      document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    });
+  }
+  makeDrag(h0, v => { s.trimStart = Math.min(v, s.trimEnd - 100); });
+  makeDrag(h1, v => { s.trimEnd = Math.max(v, s.trimStart + 100); });
+}
+
+function playSample(idx) {
+  const s = samples[idx];
+  const trimmed = getTrimmedData(s);
+  const buf = audioCtx.createBuffer(1, trimmed.length, SAMPLE_RATE);
+  buf.getChannelData(0).set(trimmed);
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf; src.connect(audioCtx.destination); src.start();
+}
+
+function getTrimmedData(s) {
+  let data = s.data.slice(s.trimStart, s.trimEnd);
+  if (document.getElementById('normalize').checked) {
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
+    if (peak > 0.001) {
+      const gain = 0.891 / peak; // -1dB
+      data = data.map(v => v * gain);
+    }
+  }
+  return data;
+}
+
+function updateBudget() {
+  let total = 0;
+  samples.forEach(s => total += (s.trimEnd - s.trimStart));
+  const pct = Math.min(100, total / MAX_SAMPLES * 100);
+  document.getElementById('budgetFill').style.width = pct + '%';
+  document.getElementById('budgetFill').style.background = pct > 90 ? 'var(--red)' : pct > 70 ? 'var(--orange)' : 'var(--green)';
+  document.getElementById('budgetText').textContent = `${total.toLocaleString()} / ${MAX_SAMPLES.toLocaleString()} samples`;
+  document.getElementById('budgetBytes').textContent = `${(total * 2 / 1024).toFixed(1)} KB in flash`;
+}
+
+function generateHeader() {
+  let out = `/*\n  grains_samples.h — Auto-generated by Melon-Granular Sample Converter\n  ${new Date().toISOString().split('T')[0]}\n\n  Samples: ${samples.length}\n  Format: 16-bit signed PCM, mono, 44100Hz, PROGMEM\n*/\n\n#pragma once\n#include <stdint.h>\n\n`;
+  out += `struct SampleDescriptor {\n  const int16_t* data;\n  uint32_t       length;\n  const char*    name;\n};\n\n`;
+
+  samples.forEach((s, i) => {
+    const trimmed = getTrimmedData(s);
+    const varName = `sample_${s.name.toLowerCase()}`;
+    const len = trimmed.length;
+    out += `// ${s.name} — ${(len/SAMPLE_RATE*1000).toFixed(0)}ms, ${(len*2/1024).toFixed(1)}KB\n`;
+    out += `#define ${varName.toUpperCase()}_LEN ${len}\n`;
+    out += `const int16_t ${varName}[${len}] PROGMEM = {\n`;
+    // Convert float to int16 and format
+    const vals = [];
+    for (let j = 0; j < len; j++) {
+      let v = Math.round(trimmed[j] * 32767);
+      v = Math.max(-32768, Math.min(32767, v));
+      vals.push(v);
+    }
+    // Format 12 values per line
+    for (let j = 0; j < vals.length; j += 12) {
+      const chunk = vals.slice(j, j+12);
+      out += '  ' + chunk.join(', ');
+      if (j + 12 < vals.length) out += ',';
+      out += '\n';
+    }
+    out += '};\n\n';
+  });
+
+  out += `// ═══ Sample Registry ═══\nconst SampleDescriptor USER_SAMPLES[] = {\n`;
+  samples.forEach((s, i) => {
+    const varName = `sample_${s.name.toLowerCase()}`;
+    out += `  { ${varName}, ${varName.toUpperCase()}_LEN, "${s.name}" },\n`;
+  });
+  out += `};\n\nconst int NUM_USER_SAMPLES = sizeof(USER_SAMPLES) / sizeof(USER_SAMPLES[0]);\n`;
+  return out;
+}
+
+function downloadHeader() {
+  if (!samples.length) return;
+  const blob = new Blob([generateHeader()], {type:'text/plain'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'grains_samples.h'; a.click(); URL.revokeObjectURL(a.href);
+  showToast('Downloaded grains_samples.h');
+}
+
+function copyHeader() {
+  if (!samples.length) return;
+  navigator.clipboard.writeText(generateHeader()).then(() => showToast('Copied to clipboard'));
+}
+
+function showToast(msg, err) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.background = err ? 'var(--red)' : 'var(--green)';
+  t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2500);
+}
+</script>
+</body>
+</html>
