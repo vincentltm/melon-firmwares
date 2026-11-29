@@ -183,69 +183,68 @@ void on_pwm_wrap() {
             adc_select_input(2);
             raw_a2 = adc_read();
 
-            // First boot or kit transition initialization
-            if (pot3_baseline < 0.0f || current_kit != last_kit_seen) {
-                pot3_baseline = (float)raw_a2;
-                raw_a2_prev = raw_a2;
-                last_kit_seen = current_kit;
-                trig3_armed = false;
-                trig3_holdoff = 220; // 10ms settling @ 22kHz
-                trig3_stuck = 0;
-            }
+            if (is_grids_mode) {
+                // ═════════════════════════════════════════════════════════════
+                //  GRIDS MODE: FULL 3-KNOB ENGINE (A2 is 100% Dedicated to POT 3)
+                // ═════════════════════════════════════════════════════════════
+                // IN 1 = Master Clock, IN 2 = Fill. No triggers on A2!
+                // Smooth tracking with 1-pole filter (tau ~ 2.3ms)
+                if (pot3_baseline < 0.0f) pot3_baseline = (float)raw_a2;
+                pot3_baseline += ((float)raw_a2 - pot3_baseline) * 0.025f;
 
-            int drop_step = (int)raw_a2_prev - (int)raw_a2;
-            float drop_delta = pot3_baseline - (float)raw_a2;
+                // Map pot3_baseline to non-inverted global_a2_val (0..4095)
+                // MOD2 physical range: CCW ~ 3950..4095, CW ~ 600..700
+                float norm3 = (3980.0f - pot3_baseline) * (4095.0f / 3300.0f);
+                if (norm3 < 0.0f) norm3 = 0.0f;
+                if (norm3 > 4095.0f) norm3 = 4095.0f;
+                global_a2_val = (uint16_t)norm3;
+            } else {
+                // ═════════════════════════════════════════════════════════════
+                //  TRIGGER MODE: 3 DEDICATED EURORACK TRIGGERS + 2 KNOBS
+                // ═════════════════════════════════════════════════════════════
+                // IN 1 = Kick, IN 2 = Snare, A2 = Dedicated Hihat Trigger
+                // Pot 3 is parked. Heavy Schmitt hysteresis comparator on A2.
+                if (pot3_baseline < 0.0f || current_kit != last_kit_seen) {
+                    pot3_baseline = (float)raw_a2;
+                    raw_a2_prev = raw_a2;
+                    last_kit_seen = current_kit;
+                    trig3_armed = true;
+                    trig3_holdoff = 0;
+                }
 
-            if (trig3_armed) {
-                // Instant leading edge of Eurorack trigger (dV/dt > 180 counts in 45us)
-                // or sharp pulse drop > 80 counts with depth > 300 counts.
-                // Knob rotations NEVER exceed ~10 counts/sample!
-                if (drop_step > 180 || (drop_step > 80 && drop_delta > 300.0f)) {
-                    trig3_armed = false;
-                    trig3_holdoff = 440; // 20ms refractory lockout @ 22kHz
-                    trig3_stuck = 0;
+                // Slow baseline tracking when quiet / not triggered
+                if (raw_a2 > 1500) {
+                    pot3_baseline += ((float)raw_a2 - pot3_baseline) * 0.005f;
+                }
 
-                    float drop_depth = (drop_delta > 0.0f) ? drop_delta : (float)drop_step;
-                    float trig_vel = 0.70f + constrain((drop_depth - 180.0f) * (0.65f / 1500.0f), 0.0f, 0.65f);
+                int drop_step = (int)raw_a2_prev - (int)raw_a2;
 
-                    if (is_grids_mode) {
-                        grids.step = 15; // Eurorack Reset pulse
-                    } else {
+                if (trig3_armed) {
+                    // Trigger condition:
+                    // 1) Fast negative edge > 150 counts in 45us
+                    // 2) Voltage drops at least 600 counts below resting baseline
+                    if (drop_step > 150 && raw_a2 < (uint16_t)(pot3_baseline - 600.0f)) {
+                        trig3_armed = false;
+                        trig3_holdoff = 550; // 25ms refractory lockout @ 22kHz
+
+                        float drop_depth = pot3_baseline - (float)raw_a2;
+                        float trig_vel = 0.70f + constrain((drop_depth - 600.0f) * (0.65f / 1800.0f), 0.0f, 0.65f);
+
                         req_vel_hihat = trig_vel;
                         req_trig_hihat = true;
+                        ledTrigReq = true;
                     }
-                    ledTrigReq = true;
                 } else {
-                    // Smooth tracking for human potentiometer turning (tau ~ 2.3ms)
-                    pot3_baseline += ((float)raw_a2 - pot3_baseline) * 0.020f;
-                }
-            } else {
-                // Disarmed: decrement lockout holdoff
-                if (trig3_holdoff > 0) trig3_holdoff--;
+                    if (trig3_holdoff > 0) trig3_holdoff--;
 
-                // Re-arm when voltage returns back up to baseline (hysteresis)
-                bool returned = ((float)raw_a2 >= pot3_baseline - 140.0f);
-                if (trig3_holdoff == 0 && returned) {
-                    trig3_armed = true;
-                    trig3_stuck = 0;
-                } else if (trig3_holdoff == 0 && !returned) {
-                    // Failsafe timeout for held gates, static CV offsets, or CW knob turns
-                    trig3_stuck++;
-                    if (trig3_stuck > 660) { // ~30ms after holdoff (total ~50ms from trigger)
-                        pot3_baseline = (float)raw_a2;
+                    // Re-arm requires voltage to rise back to within 200 counts of resting baseline
+                    // (Creating a massive > 400 count / > 0.35V hysteresis band!)
+                    if (trig3_holdoff == 0 && (float)raw_a2 >= (pot3_baseline - 200.0f)) {
                         trig3_armed = true;
-                        trig3_stuck = 0;
                     }
                 }
             }
             raw_a2_prev = raw_a2;
-
-            // Map pot3_baseline to non-inverted global_a2_val (0..4095)
-            // MOD2 physical range: CCW ~ 3950..4095, CW ~ 600..700
-            float norm3 = (3980.0f - pot3_baseline) * (4095.0f / 3300.0f);
-            if (norm3 < 0.0f) norm3 = 0.0f;
-            if (norm3 > 4095.0f) norm3 = 4095.0f;
-            global_a2_val = (uint16_t)norm3;
         } else if ((adc_sample_phase & 3) == 1) {
             // Odd wrap 1: Sample A0 (Pot 1)
             adc_select_input(0);
@@ -758,10 +757,12 @@ void loop() {
                 // Lock pots for smooth pickup
                 float p1_curr = global_a0_val * (1.0f / 4095.0f);
                 float p2_curr = global_a1_val * (1.0f / 4095.0f);
-                float p3_curr = global_a2_val * (1.0f / 4095.0f);
                 ps[0].locked_val = p1_curr; ps[0].locked = true;
                 ps[1].locked_val = p2_curr; ps[1].locked = true;
-                ps[2].locked_val = p3_curr; ps[2].locked = true;
+                if (is_grids_mode) {
+                    float p3_curr = global_a2_val * (1.0f / 4095.0f);
+                    ps[2].locked_val = p3_curr; ps[2].locked = true;
+                }
 
                 updatePageLED();
             }
@@ -773,6 +774,11 @@ void loop() {
         btn_long_pressed = true;
         if (current_kit != 15) {
             is_grids_mode = !is_grids_mode;
+
+            if (is_grids_mode) {
+                float p3_curr = global_a2_val * (1.0f / 4095.0f);
+                ps[2].locked_val = p3_curr; ps[2].locked = true;
+            }
 
             // Save immediately on Grids toggle
             for (int i = 0; i < 8; i++) EEPROM.put(i * sizeof(DrumParams), params[i]);
@@ -802,10 +808,12 @@ void loop() {
     // Sample Pots with Pickup
     float p1_val = global_a0_val * (1.0f / 4095.0f);
     float p2_val = global_a1_val * (1.0f / 4095.0f);
-    float p3_val = global_a2_val * (1.0f / 4095.0f);
     checkPickup(0, p1_val, params[currentPage].p1);
     checkPickup(1, p2_val, params[currentPage].p2);
-    checkPickup(2, p3_val, params[currentPage].p3);
+    if (is_grids_mode) {
+        float p3_val = global_a2_val * (1.0f / 4095.0f);
+        checkPickup(2, p3_val, params[currentPage].p3);
+    }
 
     updateSynthesisParams();
 
