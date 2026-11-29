@@ -51,16 +51,21 @@ The UI consists of 8 pages, navigated via push button with WS2812B RGB LED color
   - **Pot 2:** Master Volume Trim
   - **Pot 3:** Master Saturation Headroom
 - **8. Ice White: Grids Sequencer**
-  - **Pot 1:** X Map Pattern Style / Genre
-  - **Pot 2:** Y Map Event Density
-  - **Pot 3:** Dynamic Accent Chaos & Humanization Swing
+  - **Pot 1:** X Map Pattern Style / Genre (House/Techno 4/4, Syncopated Breakbeat, Afro/Polyrhythm, Minimal)
+  - **Pot 2:** Y Map Event Density (Sparse to Full)
+  - **Pot 3:** **Humanize, Ghost Notes & Generative Fills** (0% = strict quantize, 35% = ghost notes, 70%+ = automatic turnaround drum fills & snare rolls)
 
 ## Grids Sequencer
 The module features a 3-track probabilistic sequencer inspired by Mutable Instruments Grids. In Grids Mode, it generates beats driven by an external clock on **IN1**:
 - **Pot 1 (X)**: Navigates the 2D pattern map (groove style and rhythmic complexity).
 - **Pot 2 (Y)**: Controls event probability density with dynamic accent tiers (ghost notes, standard hits, accented punch).
+- **Pot 3 (Humanize & Fills)**: Dynamic performance control:
+  - **0% (CCW)**: Strictly quantized, deterministic pattern matching the classic Grids map.
+  - **1% – 35%**: Human velocity micro-variations ($\pm 15\%$) and organic accent dynamics.
+  - **35% – 70%**: Off-beat ghost notes (delicate 16th-note snare drags and hihat shuffle ticks).
+  - **70% – 100% (CW)**: Automatic phrase-end drum fills (steps 12–15: rapid snare rolls, hihat ratchets, and syncopated kick turnarounds)!
 - **Trig 1 (IN1)**: External clock pulse input.
-- **Trig 2 (IN2)**: Triggers a quantized 4-step maximum density fill.
+- **Trig 2 (IN2)**: Manual fill trigger input (fires a quantized 4-step maximum density fill).
 
 ## Drum Kits
 On the Kit Configuration page (Purple), the first potentiometer selects one of 16 available kits (17 if a custom user kit is compiled):
