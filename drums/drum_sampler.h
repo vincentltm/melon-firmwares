@@ -128,7 +128,7 @@ struct DrumSampler {
                 if (voice == VOICE_HIHAT) { tbl = hihat_grit; len = HIHAT_GRIT_LEN; }
                 break;
 #if HAS_USER_KIT
-            case 15: // User Custom Kit
+            case 16: // User Custom Kit
                 if (voice == VOICE_KICK)  { tbl = user_k; len = USER_K_LEN; }
                 if (voice == VOICE_SNARE) { tbl = user_s; len = USER_S_LEN; }
                 if (voice == VOICE_HIHAT) { tbl = user_h; len = USER_H_LEN; }

@@ -140,7 +140,7 @@ void on_pwm_wrap() {
     static uint16_t adc_cycle = 0;
     uint16_t raw_a2 = 2048;
 
-    if (current_kit == 14 || (current_kit == 13 && !is_grids_mode)) {
+    if (current_kit == 15 || (current_kit == 14 && !is_grids_mode)) {
         raw_a2 = adc_read();
         global_a2_val = raw_a2;
 
@@ -174,15 +174,15 @@ void on_pwm_wrap() {
         float vel = req_vel_kick;
         if (kit <= 2) {
             kick_synth.trigger(vel, kit);
-        } else if ((kit >= 3 && kit <= 8) || kit == 15) {
+        } else if ((kit >= 3 && kit <= 9) || kit == 16) {
             sampler.trigger_kick(kit, vel, params[0].p1, params[0].p2);
-        } else if (kit == 9) {
-            industrial_synth.trigger(0, vel);
         } else if (kit == 10) {
-            bell_synth.trigger(0, vel);
+            industrial_synth.trigger(0, vel);
         } else if (kit == 11) {
-            fm_synth.trigger(0, vel);
+            bell_synth.trigger(0, vel);
         } else if (kit == 12) {
+            fm_synth.trigger(0, vel);
+        } else if (kit == 13) {
             tom_synth.trigger(0, vel);
         }
     }
@@ -192,15 +192,15 @@ void on_pwm_wrap() {
         float vel = req_vel_snare;
         if (kit <= 2) {
             snare_synth.trigger(vel, kit);
-        } else if ((kit >= 3 && kit <= 8) || kit == 15) {
+        } else if ((kit >= 3 && kit <= 9) || kit == 16) {
             sampler.trigger_snare(kit, vel, params[1].p1, params[1].p2);
-        } else if (kit == 9) {
-            industrial_synth.trigger(1, vel);
         } else if (kit == 10) {
-            bell_synth.trigger(1, vel);
+            industrial_synth.trigger(1, vel);
         } else if (kit == 11) {
-            fm_synth.trigger(1, vel);
+            bell_synth.trigger(1, vel);
         } else if (kit == 12) {
+            fm_synth.trigger(1, vel);
+        } else if (kit == 13) {
             tom_synth.trigger(1, vel);
         }
     }
@@ -210,21 +210,21 @@ void on_pwm_wrap() {
         float vel = req_vel_hihat;
         if (kit <= 2) {
             hihat_synth.trigger(vel, kit);
-        } else if ((kit >= 3 && kit <= 8) || kit == 15) {
+        } else if ((kit >= 3 && kit <= 9) || kit == 16) {
             // Closed hihat triggers choking logic
             sampler.trigger_hihat(kit, vel, params[2].p1, params[2].p2, true);
-        } else if (kit == 9) {
-            industrial_synth.trigger(2, vel);
         } else if (kit == 10) {
-            bell_synth.trigger(2, vel);
+            industrial_synth.trigger(2, vel);
         } else if (kit == 11) {
-            fm_synth.trigger(2, vel);
+            bell_synth.trigger(2, vel);
         } else if (kit == 12) {
+            fm_synth.trigger(2, vel);
+        } else if (kit == 13) {
             tom_synth.trigger(2, vel);
         }
     }
 
-    if (req_trig_bass && kit == 13) {
+    if (req_trig_bass && kit == 14) {
         req_trig_bass = false;
         bass_synth.trigger(req_bass_hz, req_bass_accent, req_bass_slide, req_bass_tie);
     }
@@ -232,8 +232,8 @@ void on_pwm_wrap() {
     // ── 3. Audio Synthesis Rendering ──
     float out = 0.0f;
 
-    if (kit == 14) {
-        // ── External Audio FX Loop (Kit 14) ──
+    if (kit == 15) {
+        // ── External Audio FX Loop (Kit 15) ──
         float raw = ((float)raw_a2 - 2047.5f) * (1.0f / 2048.0f);
         float dc_clean = ext_dc_blocker.process(raw);
 
@@ -260,28 +260,28 @@ void on_pwm_wrap() {
         out += snare_synth.process(kit);
         out += hihat_synth.process(kit);
     }
-    else if ((kit >= 3 && kit <= 8) || kit == 15) {
+    else if ((kit >= 3 && kit <= 9) || kit == 16) {
         // ── Sampled Kits (4-Point Cubic Hermite Engine) ──
         out += sampler.process();
     }
-    else if (kit == 9) {
-        // ── Synthesized Industrial BIA Drum Engine (Kit 9) ──
+    else if (kit == 10) {
+        // ── Synthesized Industrial BIA Drum Engine (Kit 10) ──
         out += industrial_synth.process();
     }
-    else if (kit == 10) {
-        // ── Modal Bells (Kit 10) ──
+    else if (kit == 11) {
+        // ── Modal Bells (Kit 11) ──
         out += bell_synth.process();
     }
-    else if (kit == 11) {
-        // ── FM Percussion (Kit 11) ──
+    else if (kit == 12) {
+        // ── FM Percussion (Kit 12) ──
         out += fm_synth.process();
     }
-    else if (kit == 12) {
-        // ── Analog Toms (Kit 12) ──
+    else if (kit == 13) {
+        // ── Analog Toms (Kit 13) ──
         out += tom_synth.process();
     }
-    else if (kit == 13) {
-        // ── Virtual Analog 303 Bassline (Kit 13) ──
+    else if (kit == 14) {
+        // ── Virtual Analog 303 Bassline (Kit 14) ──
         float shape = params[0].p2;
         float cutoff = params[1].p1;
         float env_amt = params[1].p2;
@@ -301,7 +301,7 @@ void on_pwm_wrap() {
     }
 
     // ── 4. Master Bus Effects Processing ──
-    uint16_t pwm_val = master_fx.process(out, params[5].p1, kit == 14);
+    uint16_t pwm_val = master_fx.process(out, params[5].p1, kit == 15);
 
     // ── 5. PWM Output ──
     pwm_set_chan_level(sliceAudio, PWM_CHAN_B, pwm_val);
@@ -383,7 +383,7 @@ void advanceGrids() {
         grids.fill_steps--;
     }
 
-    if (kit == 13) {
+    if (kit == 14) {
         // ── Expressive 303 Generative Bassline ──
         float thresh = 0.99f - (y * 0.95f);
         float k_prob = get_grids_prob(k_map, x, grids.step);
@@ -438,7 +438,7 @@ void advanceGrids() {
 
 // ── External Interrupt Handlers ──
 void isr_gpio7() {
-    if (current_kit == 14) {
+    if (current_kit == 15) {
         // In Ext Audio mode: Tap sync for Tape Delay
         uint32_t now = millis();
         if (grids.last_clock_time > 0) {
@@ -454,15 +454,15 @@ void isr_gpio7() {
 }
 
 void isr_gpio0() {
-    if (current_kit == 14) return;
+    if (current_kit == 15) return;
     if (is_grids_mode) grids.trigger_fill();
     else trigger_snare_voice(0.85f + (rand() % 150) / 1000.0f);
 }
 
 void isr_gpio28() {
-    if (current_kit == 14) return;
+    if (current_kit == 15) return;
     if (is_grids_mode) grids.step = 15; // Reset step
-    else if (current_kit == 13) return; // 1V/Oct CV mode
+    else if (current_kit == 14) return; // 1V/Oct CV mode
     else trigger_hihat_voice(0.85f + (rand() % 150) / 1000.0f);
 }
 
@@ -510,12 +510,13 @@ void updatePageLED() {
                 case 7:  led.setPixelColor(0, led.Color(0, 100, 255)); break;   // Simmons SDS-V
                 case 8:  led.setPixelColor(0, led.Color(0, 0, 255)); break;     // Rock
                 case 9:  led.setPixelColor(0, led.Color(100, 0, 255)); break;   // Grit
-                case 10: led.setPixelColor(0, led.Color(200, 0, 255)); break;   // Modal Bells
-                case 11: led.setPixelColor(0, led.Color(255, 0, 255)); break;   // FM Percussion
-                case 12: led.setPixelColor(0, led.Color(255, 0, 100)); break;   // Analog Toms
-                case 13: led.setPixelColor(0, led.Color(255, 255, 255)); break; // 303 Bassline
-                case 14: led.setPixelColor(0, led.Color(255, 80, 0)); break;    // Ext Audio FX
-                case 15: led.setPixelColor(0, led.Color(200, 200, 220)); break; // User Kit
+                case 10: led.setPixelColor(0, led.Color(220, 0, 80)); break;    // Industrial BIA (Crimson)
+                case 11: led.setPixelColor(0, led.Color(200, 0, 255)); break;   // Modal Bells
+                case 12: led.setPixelColor(0, led.Color(255, 0, 255)); break;   // FM Percussion
+                case 13: led.setPixelColor(0, led.Color(255, 0, 100)); break;   // Analog Toms
+                case 14: led.setPixelColor(0, led.Color(255, 255, 255)); break; // 303 Bassline
+                case 15: led.setPixelColor(0, led.Color(255, 80, 0)); break;    // Ext Audio FX
+                case 16: led.setPixelColor(0, led.Color(200, 200, 220)); break; // User Kit
                 default: led.setPixelColor(0, led.Color(160, 0, 255)); break;
             }
         } else {
@@ -535,13 +536,13 @@ void updateSynthesisParams() {
         kick_synth.update_params(params[0].p1, params[0].p2, kit);
         snare_synth.update_params(params[1].p1, params[1].p2, kit);
         hihat_synth.update_params(params[2].p1, params[2].p2, kit);
-    } else if (kit == 9) {
-        industrial_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
     } else if (kit == 10) {
-        bell_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
+        industrial_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
     } else if (kit == 11) {
-        fm_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
+        bell_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
     } else if (kit == 12) {
+        fm_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
+    } else if (kit == 13) {
         tom_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
     }
 
@@ -554,12 +555,12 @@ void updateSynthesisParams() {
     // Kit Selection from Page 6
     static int last_kit = -1;
     float kv = params[6].p1;
-    int max_kits = HAS_USER_KIT ? 16 : 15;
+    int max_kits = HAS_USER_KIT ? 17 : 16;
     int raw_kit = (int)(kv * (max_kits - 0.001f));
 
-    if (HAS_USER_KIT && raw_kit >= 14) {
-        if (raw_kit == 14) current_kit = 15; // User Kit
-        else current_kit = 14;               // Ext Audio
+    if (HAS_USER_KIT && raw_kit >= 15) {
+        if (raw_kit == 15) current_kit = 16; // User Kit
+        else current_kit = 15;               // Ext Audio
     } else {
         current_kit = raw_kit;
     }
@@ -583,7 +584,7 @@ void updateSynthesisParams() {
 
     // Interrupt guard for CV input (Pin 28)
     static bool cv_mode_active = false;
-    bool should_be_cv = (current_kit == 13 && !is_grids_mode) || (current_kit == 14);
+    bool should_be_cv = (current_kit == 14 && !is_grids_mode) || (current_kit == 15);
     if (should_be_cv != cv_mode_active) {
         if (should_be_cv) {
             detachInterrupt(digitalPinToInterrupt(PIN_CV_A2));
@@ -654,7 +655,7 @@ void loop() {
             if (!btn_long_pressed) {
                 uint32_t duration = millis() - btn_press_start;
 
-                if (current_kit == 14) {
+                if (current_kit == 15) {
                     // Ext Audio: only FX pages (3..6)
                     constexpr int fx_pages = 4;
                     constexpr int fx_offset = 3;
@@ -683,7 +684,7 @@ void loop() {
     // Long Press check (Toggle Grids Mode)
     if (currBtn == LOW && !btn_long_pressed && (millis() - btn_press_start > 1000)) {
         btn_long_pressed = true;
-        if (current_kit != 14) {
+        if (current_kit != 15) {
             is_grids_mode = !is_grids_mode;
 
             // Save immediately on Grids toggle
@@ -720,13 +721,13 @@ void loop() {
     updateSynthesisParams();
 
     // Trigger LED Flash
-    if (ledTrigReq && current_kit != 14) {
+    if (ledTrigReq && current_kit != 15) {
         ledTrigReq = false;
         ledTrigOn = true;
         ledTrigOffAt = millis() + 40;
         led.setPixelColor(0, led.Color(60, 60, 60));
         led.show();
-    } else if (current_kit == 14) {
+    } else if (current_kit == 15) {
         ledTrigReq = false;
     } else if (ledTrigOn && millis() >= ledTrigOffAt) {
         ledTrigOn = false;

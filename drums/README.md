@@ -1,6 +1,6 @@
 # Generative Drum Synthesizer
 
-A state-of-the-art 15-kit, 3-voice drum machine and generative groove engine for the RP2350. Built on a dual-core architecture running at 44.1 kHz, it combines circuit-modeled analog synthesis (Bridged-T kick, coupled dual-membrane snare, 808 Schmitt-trigger clusters), wavefolded industrial percussion (BIA style), a 4-point Cubic Hermite sample engine with hihat voice choking, a probabilistic Grids sequencer, and a master bus with tape delay, a Jon Dattorro figure-eight plate reverb, kick-to-FX sidechain ducking, an SSL-style glue compressor, and a multi-stage wavefolding DJ filter.
+A state-of-the-art 16-kit, 3-voice drum machine and generative groove engine for the RP2350. Built on a dual-core architecture running at 44.1 kHz, it combines circuit-modeled analog synthesis (Bridged-T kick, coupled dual-membrane snare, 808 Schmitt-trigger clusters), wavefolded industrial percussion (BIA style), a 4-point Cubic Hermite sample engine with hihat voice choking, a probabilistic Grids sequencer, and a master bus with tape delay, a Jon Dattorro figure-eight plate reverb, kick-to-FX sidechain ducking, an SSL-style glue compressor, and a multi-stage wavefolding DJ filter.
 
 ## Controls
 
@@ -34,7 +34,7 @@ The module features a 3-track probabilistic sequencer inspired by Mutable Instru
 - **Trig 2 (IN2)**: Triggers a quantized 4-step maximum density fill.
 
 ## Drum Kits
-On the Kit Configuration page (Purple), the first potentiometer selects one of 15 available kits (16 if a custom user kit is compiled):
+On the Kit Configuration page (Purple), the first potentiometer selects one of 16 available kits (17 if a custom user kit is compiled):
 
 - **Red:** 808 (Synthesized Bridged-T)
 - **Orange:** 909 (Synthesized Punch)
@@ -45,7 +45,8 @@ On the Kit Configuration page (Purple), the first potentiometer selects one of 1
 - **Cyan:** LinnDrum (Sampled)
 - **Light Blue:** Simmons SDS-V (Sampled)
 - **Blue:** Rock Drumkit (Sampled)
-- **Purple:** Industrial BIA (Wavefolded Kick, Inharmonic Snare, Metallic Clang)
+- **Purple:** Grit / Lo-Fi (Sampled)
+- **Crimson:** Industrial BIA (Wavefolded Kick, Inharmonic Snare, Metallic Clang)
 - **Violet:** Modal Bells (Physical Modeling)
 - **Magenta:** FM Percussion (2-Op Phase Modulation with Feedback)
 - **Hot Pink:** Analog Toms (Pitch-Gliding Bridged-T)
@@ -67,7 +68,7 @@ Custom drum samples can be compiled into the firmware:
 1. Create a folder at `drums/samples/user`.
 2. Add your 22kHz wav files named exactly `user_kick.wav`, `user_snare.wav`, and `user_hihat.wav`.
 3. Run the master script: `python samples/process_samples.py`. This regenerates the entire `drum_samples.h`.
-4. Flash the firmware. The custom kit will be accessible as Kit 15, immediately before the External Audio FX kit.
+4. Flash the firmware. The custom kit will be accessible as Kit 16, immediately before the External Audio FX kit.
 
 ## Author
 
