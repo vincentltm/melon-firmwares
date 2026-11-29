@@ -143,40 +143,35 @@ struct DrumSampler {
     }
 
     float kick_drive = 1.0f;
+    float snare_drive = 1.0f;
+    float hihat_drive = 1.0f;
 
-    inline void trigger_kick(int kit, float vel, float p1, float p2) {
+    inline void trigger_kick(int kit, float vel, float p1, float p2, float p3) {
         const int16_t* tbl; int len;
         get_sample_info(kit, VOICE_KICK, tbl, len);
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
-        
-        float decay_sec;
-        if (p2 <= 0.5f) {
-            float t = p2 * 2.0f;
-            decay_sec = 0.06f + t * t * 1.4f; // 60ms to full length at noon
-            kick_drive = 1.0f;
-        } else {
-            float dirt = (p2 - 0.5f) * 2.0f;
-            decay_sec = 1.46f + dirt * 0.8f;
-            kick_drive = 1.0f + dirt * dirt * 3.5f; // Analog tape drive & saturation
-        }
+        float decay_sec = 0.05f + p2 * p2 * 2.2f; // 50ms to 2.25s
+        kick_drive = 1.0f + p3 * p3 * 4.5f; // Analog tape drive & saturation
         float decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
         kick.trigger(tbl, len, vel, pitch_inc, decay_coeff);
     }
 
-    inline void trigger_snare(int kit, float vel, float p1, float p2) {
+    inline void trigger_snare(int kit, float vel, float p1, float p2, float p3) {
         const int16_t* tbl; int len;
         get_sample_info(kit, VOICE_SNARE, tbl, len);
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
-        float decay_sec = 0.05f + p2 * p2 * 1.1f;
+        float decay_sec = 0.04f + p2 * p2 * 1.2f;
+        snare_drive = 1.0f + p3 * p3 * 2.5f;
         float decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
         snare.trigger(tbl, len, vel, pitch_inc, decay_coeff);
     }
 
-    inline void trigger_hihat(int kit, float vel, float p1, float p2, bool is_closed = false) {
+    inline void trigger_hihat(int kit, float vel, float p1, float p2, float p3, bool is_closed = false) {
         const int16_t* tbl; int len;
         get_sample_info(kit, VOICE_HIHAT, tbl, len);
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
         float decay_sec = (is_closed ? 0.04f : 0.10f) + p2 * p2 * (is_closed ? 0.40f : 1.3f);
+        hihat_drive = 1.0f + p3 * 2.0f;
         float decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
 
         // Closed hihat chokes any ringing open hihat cleanly
@@ -191,8 +186,14 @@ struct DrumSampler {
         float k = kick.process();
         if (kick_drive > 1.05f) k = asym_sat(k, kick_drive);
         out += k * 0.85f;
-        out += snare.process() * 0.78f;
-        out += hihat.process() * 0.70f;
+
+        float s = snare.process();
+        if (snare_drive > 1.05f) s = asym_sat(s, snare_drive);
+        out += s * 0.78f;
+
+        float h = hihat.process();
+        if (hihat_drive > 1.05f) h = soft_clip(h * hihat_drive);
+        out += h * 0.70f;
         return out;
     }
 

@@ -75,6 +75,7 @@ struct MasterBusFX {
     float delay_fb = 0.0f;
     float delay_mix = 0.0f;
     float delay_damp = 0.0f;
+    float delay_damp_coeff = 0.45f;
 
     // ── 2. Jon Dattorro Figure-Eight Plate Reverb ──
     // Input diffusers
@@ -169,7 +170,7 @@ struct MasterBusFX {
         duck_env = 0.22f; // Immediately drop wet FX level by ~13 dB
     }
 
-    inline void update_delay_params(float p1, float p2, uint32_t clock_period_ms, bool clock_active) {
+    inline void update_delay_params(float p1, float p2, float p3, uint32_t clock_period_ms, bool clock_active) {
         float d_time;
         if (clock_active && clock_period_ms > 0) {
             int div_idx = (int)(p1 * 6.99f);
@@ -183,9 +184,10 @@ struct MasterBusFX {
 
         delay_fb  = p2 * 0.94f;
         delay_mix = p2 * 0.75f;
+        delay_damp_coeff = 0.10f + p3 * 0.75f; // P3 = Tape high-cut damping (dark to bright)
     }
 
-    inline void update_reverb_params(float p1, float p2) {
+    inline void update_reverb_params(float p1, float p2, float p3) {
         // Perceptual exponential decay curve tailored to 280ms Dattorro tank loop:
         // p1 = 0.00 -> 0.00  (~0.15s ultra-tight room from diffusers alone)
         // p1 = 0.25 -> 0.10  (~0.8s punchy drum booth)
@@ -197,11 +199,11 @@ struct MasterBusFX {
         // Audio-taper mix response for fine control over subtle reverb levels
         rev_mix   = p2 * (0.35f + 0.65f * p2) * 1.35f;
 
-        // Dynamic high-frequency damping: warmer at short decay, airier at long decay
-        rev_damp  = 0.45f - p1 * 0.20f;
+        // P3: High-frequency absorption & room color (dark warmth to airy shimmer)
+        rev_damp  = 0.10f + p3 * 0.65f;
     }
 
-    inline void update_dj_params(float p1, float p2) {
+    inline void update_dj_params(float p1, float p2, float p3) {
         // Master DJ Filter
         if (p1 < 0.45f) {
             float val = p1 / 0.45f;
@@ -224,6 +226,9 @@ struct MasterBusFX {
             master_drive = 1.0f + d * 2.5f;
             master_fold = 1.0f + d * d * 4.5f; // 1.0 to 5.5 wavefold
         }
+
+        // P3: SSL Glue Compressor Threshold (gentle glue -> punchy squash -> heavy crush)
+        comp_thresh = 0.12f + (1.0f - p3) * 0.75f;
     }
 
     inline uint16_t process(float in, float dj_knob, bool is_ext_audio) {
@@ -241,7 +246,7 @@ struct MasterBusFX {
                       delay_buf[(d_idx + 1) & (DELAY_SIZE - 1)] * d_frac;
 
         // Tape loss filter in feedback loop
-        delay_damp += (d_out - delay_damp) * 0.45f;
+        delay_damp += (d_out - delay_damp) * delay_damp_coeff;
         float d_in = dry + asym_sat(delay_damp * delay_fb, 1.2f);
         delay_buf[delay_ptr] = d_in;
         delay_ptr = (delay_ptr + 1) & (DELAY_SIZE - 1);

@@ -8,26 +8,52 @@ A state-of-the-art 16-kit, 3-voice drum machine and generative groove engine for
 |---|---|
 | **POT1** | Current page parameter 1 (Pickup logic enabled) |
 | **POT2** | Current page parameter 2 (Pickup logic enabled) |
+| **POT3** | Current page parameter 3 (Extracted via dual-domain ADC baseline tracking, pickup enabled) |
 | **IN1** | Trigger 1 (Kick) / Grids External Clock input / Delay Sync (Ext Audio) |
 | **IN2** | Trigger 2 (Snare) / Grids Quantized 4-step Fill |
 | **CV** | Trigger 3 (Hihat) / 1V/Oct Bassline pitch / Live External Audio input |
 | **Button** | Navigation: Short (< 350ms) = Next page, Medium (350–1000ms) = Prev page, Long (> 1s) = Toggle Grids Mode |
 | **OUT** | 10-bit PWM Audio Output @ 44.1 kHz (244 kHz carrier) |
 
-> [!NOTE]
-> **POT3 & CV Jack**: On the Melon hardware, POT3 is passively summed with the CV input into an inverting op-amp stage. When using the CV jack as Trigger 3 (Hihat), keep **POT3 turned fully counter-clockwise (CCW)** for clean, maximum-sensitivity trigger detection.
+> [!TIP]
+> **Intelligent Dual-Domain POT3 & CV Extraction**:
+> POT3 shares the inverting analog summing stage on `A2` (GPIO 28) with the CV input jack. An interleaved ADC tracker operating at 22.05 kHz separates human knob turns from fast electronic Eurorack trigger transients ($dV/dt > 10,000\text{V/s}$). During a trigger pulse, baseline tracking freezes for 15 ms, giving you full, jitter-free 3-knob control across all pages without sacrificing trigger sensitivity or dynamic velocity!
 
 ## Navigation and Interface
 The UI consists of 8 pages, navigated via push button with WS2812B RGB LED color indication:
 
-- **1. Red:** Kick (Pot 1: Pitch & Punch Snap / Beater Click Morph, Pot 2: Decay & Analog Saturation Drive)
-- **2. Orange:** Snare (Pot 1: Tune, Shell Tension & Wire Cutoff Morph, Pot 2: Snappy Decay & Woody Rim vs Sizzle Wash)
-- **3. Yellow:** Hihat (Pot 1: Cluster Tuning, Tone & Modern Noise Sizzle Morph, Pot 2: Decay, Choke & Resonant Bloom)
-- **4. Cyan:** Tape Delay (Pot 1: Time / Clock Division, Pot 2: Feedback & Mix)
-- **5. Green:** Plate Reverb (Pot 1: Decay Length, Pot 2: Reverb Mix)
-- **6. Blue:** Master DJ (Pot 1: LP/HP Resonant Filter, Pot 2: Drive & Multi-Stage Wavefold)
-- **7. Purple:** Kit Selection (Pot 1: Kit Select, Pot 2: Master Volume Trim)
-- **8. Ice White:** Grids Sequencer (Pot 1: X Map Pattern Style, Pot 2: Y Map Event Density)
+- **1. Red: Kick**
+  - **Pot 1:** Base Pitch & Punch Snap / Beater Click Morph ($36\dots 94\text{Hz}$)
+  - **Pot 2:** Decay Time ($50\text{ms}$ tight thud to $2.4\text{s}$ deep sub boom)
+  - **Pot 3:** Analog Drive / Wavefold Saturation (warm diode overdrive to roaring crunch)
+- **2. Orange: Snare**
+  - **Pot 1:** Tune, Shell Tension & Wire Cutoff Morph ($135\dots 345\text{Hz}$)
+  - **Pot 2:** Snappy Wire Decay ($35\dots 885\text{ms}$)
+  - **Pot 3:** Tone-to-Noise Character & Sizzle Wash (woody acoustic rim to explosive noise wash)
+- **3. Yellow: Hihat**
+  - **Pot 1:** 6-Oscillator Cluster Tuning ($0.65\times \dots 1.60\times$)
+  - **Pot 2:** Decay, Choke & Resonant Bloom ($25\text{ms}\dots 1.37\text{s}$)
+  - **Pot 3:** Metallic Noise Sizzle Mix & Comb Resonance (vintage 808/909 metal to modern sizzle)
+- **4. Cyan: Tape Delay**
+  - **Pot 1:** Delay Time / Clock Division ($20\dots 720\text{ms}$)
+  - **Pot 2:** Feedback & Mix
+  - **Pot 3:** Tape High-Frequency Damping (dark dub repeats to bright crisp echoes)
+- **5. Green: Plate Reverb**
+  - **Pot 1:** Decay Length ($0.15\text{s}$ booth to $12\text{s}$ ambient plate)
+  - **Pot 2:** Reverb Mix
+  - **Pot 3:** High-Frequency Absorption & Color (dark warm cavern to airy shimmer)
+- **6. Blue: Master DJ**
+  - **Pot 1:** LP/HP Resonant Bipolar Filter
+  - **Pot 2:** Master Drive & Multi-Stage Wavefold
+  - **Pot 3:** SSL Master Bus Glue Compressor Threshold & Punch
+- **7. Purple: Kit Selection**
+  - **Pot 1:** Kit Select ($0\dots 16$)
+  - **Pot 2:** Master Volume Trim
+  - **Pot 3:** Master Saturation Headroom
+- **8. Ice White: Grids Sequencer**
+  - **Pot 1:** X Map Pattern Style / Genre
+  - **Pot 2:** Y Map Event Density
+  - **Pot 3:** Dynamic Accent Chaos & Humanization Swing
 
 ## Grids Sequencer
 The module features a 3-track probabilistic sequencer inspired by Mutable Instruments Grids. In Grids Mode, it generates beats driven by an external clock on **IN1**:

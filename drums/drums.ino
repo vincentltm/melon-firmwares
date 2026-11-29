@@ -21,9 +21,9 @@
   -- Pin Assignment ---
   POT1     A0 (GPIO 26)     Parameter 1 (Pickup logic enabled)
   POT2     A1 (GPIO 27)     Parameter 2 (Pickup logic enabled)
+  POT3/CV  A2 (GPIO 28)     Parameter 3 (Extracted via interleaved dual-domain ADC) & Trigger 3 (Hihat) / 303 CV / Ext Audio In
   IN1      GPIO 7           Trigger 1 (Kick) / Grids External Clock
   IN2      GPIO 0           Trigger 2 (Snare) / Grids Quantized Fill
-  CV / A2  GPIO 28          Trigger 3 (Hihat) / 303 1V/Oct CV / Ext Audio In
   BUTTON   GPIO 6           Navigation (Short=Next, Med=Prev, Long=Toggle Grids)
   OUT      GPIO 1           10-bit PWM Audio Out (PWM Slice 0B) @ 44.1 kHz, 244 kHz carrier
   TIMER    GPIO 2           PWM Slice 1 for 44.1 kHz IRQ timebase
@@ -72,12 +72,12 @@ volatile uint16_t global_a1_val = 2048;
 volatile uint16_t global_a2_val = 2048;
 
 // Shared Parameter Struct
-struct DrumParams { float p1; float p2; };
+struct DrumParams { float p1; float p2; float p3; };
 DrumParams params[8]; // 8 UI pages
 int currentPage = 0;
 
 struct PotState { float locked_val; bool locked; };
-PotState ps[2];
+PotState ps[3];
 
 // Core 0 / Core 1 Shared State
 volatile int current_kit = 2; // 0=808, 1=909, 2=Realistic, 3..9=Samples, 10=Bells, 11=FM, 12=Toms, 13=303, 14=ExtAudio
@@ -136,30 +136,91 @@ bool needs_save = false;
 void on_pwm_wrap() {
     pwm_clear_irq(sliceIRQ);
 
-    // ── 1. Hardware ADC Sampling (Exclusively on Core 1) ──
-    static uint16_t adc_cycle = 0;
-    uint16_t raw_a2 = 2048;
+    // ── 1. Hardware ADC Sampling & Dual-Domain Pot3 / Trigger Extraction ──
+    static uint16_t adc_sample_phase = 0;
+    static uint16_t raw_a2 = 2048;
+    static float pot3_baseline = 2048.0f;
+    static uint16_t trig3_lockout = 0;
+    static uint16_t raw_a2_prev = 2048;
 
-    if (current_kit == 15 || (current_kit == 14 && !is_grids_mode)) {
+    if (current_kit == 15) {
+        // Kit 15: External Audio DSP (Direct 44.1 kHz sampling on A2)
         raw_a2 = adc_read();
         global_a2_val = raw_a2;
 
-        adc_cycle++;
-        if (adc_cycle == 100) {
+        adc_sample_phase++;
+        if (adc_sample_phase == 100) {
             adc_select_input(0); adc_read(); global_a0_val = adc_read();
             adc_select_input(2); adc_read(); // Return to A2 immediately
-        } else if (adc_cycle == 200) {
+        } else if (adc_sample_phase == 200) {
             adc_select_input(1); adc_read(); global_a1_val = adc_read();
             adc_select_input(2); adc_read(); // Return to A2 immediately
-            adc_cycle = 0;
+            adc_sample_phase = 0;
+        }
+    } else if (current_kit == 14 && !is_grids_mode) {
+        // Kit 14 (303 Bassline in CV mode): A2 acts as pitch CV (knob + 1V/Oct CV combined)
+        adc_sample_phase++;
+        if ((adc_sample_phase & 1) == 0) {
+            adc_select_input(2);
+            raw_a2 = adc_read();
+            global_a2_val = (raw_a2 <= 4095) ? (4095 - raw_a2) : 0;
+        } else if ((adc_sample_phase & 3) == 1) {
+            adc_select_input(0);
+            global_a0_val = adc_read();
+        } else {
+            adc_select_input(1);
+            global_a1_val = adc_read();
         }
     } else {
-        adc_cycle++;
-        if (adc_cycle == 100) {
-            adc_select_input(0); adc_read(); global_a0_val = adc_read();
-        } else if (adc_cycle == 200) {
-            adc_select_input(1); adc_read(); global_a1_val = adc_read();
-            adc_cycle = 0;
+        // Standard Drum & Grids Kits (0..13, 14 in Grids, 16):
+        // Interleaved Dual-Domain Sampling (22.05 kHz A2, 11.025 kHz A0/A1)
+        adc_sample_phase++;
+        if ((adc_sample_phase & 1) == 0) {
+            // Even wraps: Sample A2 (Pin 28)
+            adc_select_input(2);
+            raw_a2 = adc_read();
+
+            if (trig3_lockout > 0) {
+                trig3_lockout--;
+                // Baseline is FROZEN during pulse to eliminate knob parameter jitter!
+            } else {
+                int drop_step = (int)raw_a2_prev - (int)raw_a2;
+                float drop_delta = pot3_baseline - (float)raw_a2;
+
+                if (drop_step > 220 || drop_delta > 380.0f) {
+                    // Instant Eurorack trigger detected!
+                    trig3_lockout = 660; // 15ms refractory lockout @ 44.1kHz
+                    float trig_vel = 0.70f + (drop_delta > 380.0f ? (drop_delta - 380.0f) * (0.60f / 1600.0f) : 0.20f);
+                    if (trig_vel > 1.35f) trig_vel = 1.35f;
+
+                    if (is_grids_mode) {
+                        grids.step = 15; // Sync reset
+                    } else {
+                        req_vel_hihat = trig_vel;
+                        req_trig_hihat = true;
+                    }
+                    ledTrigReq = true;
+                } else {
+                    // Smooth tracking for human potentiometer turning
+                    pot3_baseline += ((float)raw_a2 - pot3_baseline) * 0.010f;
+                }
+            }
+            raw_a2_prev = raw_a2;
+
+            // Map pot3_baseline to non-inverted global_a2_val (0..4095)
+            // MOD2 physical range: CCW ~ 3950..4095, CW ~ 600..700
+            float norm3 = (3980.0f - pot3_baseline) * (4095.0f / 3300.0f);
+            if (norm3 < 0.0f) norm3 = 0.0f;
+            if (norm3 > 4095.0f) norm3 = 4095.0f;
+            global_a2_val = (uint16_t)norm3;
+        } else if ((adc_sample_phase & 3) == 1) {
+            // Odd wrap 1: Sample A0 (Pot 1)
+            adc_select_input(0);
+            global_a0_val = adc_read();
+        } else {
+            // Odd wrap 3: Sample A1 (Pot 2)
+            adc_select_input(1);
+            global_a1_val = adc_read();
         }
     }
 
@@ -173,7 +234,7 @@ void on_pwm_wrap() {
         if (kit <= 2) {
             kick_synth.trigger(vel, kit);
         } else if ((kit >= 3 && kit <= 9) || kit == 16) {
-            sampler.trigger_kick(kit, vel, params[0].p1, params[0].p2);
+            sampler.trigger_kick(kit, vel, params[0].p1, params[0].p2, params[0].p3);
         } else if (kit == 10) {
             industrial_synth.trigger(0, vel);
         } else if (kit == 11) {
@@ -191,7 +252,7 @@ void on_pwm_wrap() {
         if (kit <= 2) {
             snare_synth.trigger(vel, kit);
         } else if ((kit >= 3 && kit <= 9) || kit == 16) {
-            sampler.trigger_snare(kit, vel, params[1].p1, params[1].p2);
+            sampler.trigger_snare(kit, vel, params[1].p1, params[1].p2, params[1].p3);
         } else if (kit == 10) {
             industrial_synth.trigger(1, vel);
         } else if (kit == 11) {
@@ -210,7 +271,7 @@ void on_pwm_wrap() {
             hihat_synth.trigger(vel, kit);
         } else if ((kit >= 3 && kit <= 9) || kit == 16) {
             // Closed hihat triggers choking logic
-            sampler.trigger_hihat(kit, vel, params[2].p1, params[2].p2, true);
+            sampler.trigger_hihat(kit, vel, params[2].p1, params[2].p2, params[2].p3, true);
         } else if (kit == 10) {
             industrial_synth.trigger(2, vel);
         } else if (kit == 11) {
@@ -283,8 +344,8 @@ void on_pwm_wrap() {
         float shape = params[0].p2;
         float cutoff = params[1].p1;
         float env_amt = params[1].p2;
-        float res = params[2].p1;
-        float decay = params[2].p2;
+        float res = params[1].p3;   // Page 1 Pot 3 = Filter Resonance
+        float decay = params[2].p1; // Page 2 Pot 1 = VCA/Filter Decay
 
         if (!is_grids_mode) {
             // Manual CV pitch tracking
@@ -330,11 +391,12 @@ void setup1() {
     irq_set_exclusive_handler(PWM_IRQ_WRAP, on_pwm_wrap);
     irq_set_enabled(PWM_IRQ_WRAP, true);
 
-    // Initialize ADC hardware exclusively on Core 1 (Pots A0 and A1)
+    // Initialize ADC hardware exclusively on Core 1 (Pots A0, A1, and A2/CV)
     adc_init();
     adc_gpio_init(26); // A0 (Pot 1)
     adc_gpio_init(27); // A1 (Pot 2)
-    adc_select_input(0);
+    adc_gpio_init(PIN_CV_A2); // A2 (Pot 3 + CV In)
+    adc_select_input(2);
 
     // Initialize DSP Modules
     hihat_synth.init();
@@ -413,6 +475,7 @@ void advanceGrids() {
         }
     } else {
         // ── Standard Grids Drum Patterns with Dynamic Accents ──
+        float chaos = params[7].p3; // Pot 3: Swing / Chaos / Dynamic Accent
         float thresh = 0.99f - (y * 0.98f);
         float k_p = get_grids_prob(k_map, x, grids.step);
         float s_p = get_grids_prob(s_map, x, grids.step);
@@ -420,14 +483,17 @@ void advanceGrids() {
 
         if (k_p > thresh && k_p > 0.01f) {
             float vel = (k_p > 0.85f) ? 1.20f : ((k_p > 0.40f) ? 0.85f : 0.55f);
+            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.003f * chaos;
             trigger_kick_voice(vel);
         }
         if (s_p > thresh && s_p > 0.01f) {
             float vel = (s_p > 0.85f) ? 1.20f : ((s_p > 0.40f) ? 0.85f : 0.55f);
+            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.003f * chaos;
             trigger_snare_voice(vel);
         }
         if (h_p > thresh && h_p > 0.01f) {
             float vel = (h_p > 0.85f) ? 1.15f : ((h_p > 0.40f) ? 0.80f : 0.50f);
+            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.003f * chaos;
             trigger_hihat_voice(vel);
         }
     }
@@ -454,22 +520,6 @@ void isr_gpio0() {
     if (current_kit == 15) return;
     if (is_grids_mode) grids.trigger_fill();
     else trigger_snare_voice(0.85f + (rand() % 150) / 1000.0f);
-}
-
-void isr_gpio28() {
-    if (current_kit == 15) return;
-    if (is_grids_mode) {
-        grids.step = 15; // Reset step
-        return;
-    }
-    if (current_kit == 14) return; // 1V/Oct CV mode
-
-    static uint32_t last_trig_time = 0;
-    uint32_t now = millis();
-    if (now - last_trig_time < 15) return; // 15ms lockout prevents double-triggering
-    last_trig_time = now;
-
-    trigger_hihat_voice(0.85f + (rand() % 150) / 1000.0f);
 }
 
 // ── Potentiometer Pickup Logic ──
@@ -539,24 +589,32 @@ void updateSynthesisParams() {
 
     // Kick & Snare & Hihat synth updates
     if (kit <= 2) {
-        kick_synth.update_params(params[0].p1, params[0].p2, kit);
-        snare_synth.update_params(params[1].p1, params[1].p2, kit);
-        hihat_synth.update_params(params[2].p1, params[2].p2, kit);
+        kick_synth.update_params(params[0].p1, params[0].p2, params[0].p3, kit);
+        snare_synth.update_params(params[1].p1, params[1].p2, params[1].p3, kit);
+        hihat_synth.update_params(params[2].p1, params[2].p2, params[2].p3, kit);
     } else if (kit == 10) {
-        industrial_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
+        industrial_synth.update_params(params[0].p1, params[0].p2, params[0].p3,
+                                       params[1].p1, params[1].p2, params[1].p3,
+                                       params[2].p1, params[2].p2, params[2].p3);
     } else if (kit == 11) {
-        bell_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
+        bell_synth.update_params(params[0].p1, params[0].p2, params[0].p3,
+                                 params[1].p1, params[1].p2, params[1].p3,
+                                 params[2].p1, params[2].p2, params[2].p3);
     } else if (kit == 12) {
-        fm_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
+        fm_synth.update_params(params[0].p1, params[0].p2, params[0].p3,
+                               params[1].p1, params[1].p2, params[1].p3,
+                               params[2].p1, params[2].p2, params[2].p3);
     } else if (kit == 13) {
-        tom_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
+        tom_synth.update_params(params[0].p1, params[0].p2, params[0].p3,
+                                params[1].p1, params[1].p2, params[1].p3,
+                                params[2].p1, params[2].p2, params[2].p3);
     }
 
     // Delay & Reverb & Master DJ updates
     bool clock_active = (grids.clock_period_ms > 0 && grids.clock_period_ms < 2000 && (millis() - grids.last_clock_time < 2000));
-    master_fx.update_delay_params(params[3].p1, params[3].p2, grids.clock_period_ms, clock_active);
-    master_fx.update_reverb_params(params[4].p1, params[4].p2);
-    master_fx.update_dj_params(params[5].p1, params[5].p2);
+    master_fx.update_delay_params(params[3].p1, params[3].p2, params[3].p3, grids.clock_period_ms, clock_active);
+    master_fx.update_reverb_params(params[4].p1, params[4].p2, params[4].p3);
+    master_fx.update_dj_params(params[5].p1, params[5].p2, params[5].p3);
 
     // Kit Selection from Page 6
     static int last_kit = -1;
@@ -587,22 +645,6 @@ void updateSynthesisParams() {
         kit_color_timer = millis();
         if (currentPage == 6 && !ledTrigOn) updatePageLED();
     }
-
-    // Dynamic Pin 28 mode management (Digital Trigger vs Analog CV/Audio)
-    static int last_cv_kit = -999;
-    bool needs_analog = (current_kit == 14 && !is_grids_mode) || (current_kit == 15);
-    bool was_analog = (last_cv_kit == 14 && !is_grids_mode) || (last_cv_kit == 15);
-    if (last_cv_kit == -999 || needs_analog != was_analog) {
-        if (needs_analog) {
-            detachInterrupt(digitalPinToInterrupt(PIN_CV_A2));
-            adc_gpio_init(PIN_CV_A2);
-            adc_select_input(2);
-        } else {
-            pinMode(PIN_CV_A2, INPUT);
-            attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, FALLING);
-        }
-        last_cv_kit = current_kit;
-    }
 }
 
 void setup() {
@@ -615,11 +657,9 @@ void setup() {
     pinMode(PIN_BUTTON, INPUT_PULLUP);
     pinMode(PIN_TRIG_IN1, INPUT);
     pinMode(PIN_TRIG_IN2, INPUT);
-    pinMode(PIN_CV_A2, INPUT);
 
     attachInterrupt(digitalPinToInterrupt(PIN_TRIG_IN1), isr_gpio7, RISING);
     attachInterrupt(digitalPinToInterrupt(PIN_TRIG_IN2), isr_gpio0, RISING);
-    attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, FALLING);
 
     // Load parameters from EEPROM
     EEPROM.begin(256);
@@ -633,10 +673,12 @@ void setup() {
     for (int i = 0; i < 8; i++) {
         if (isnan(params[i].p1) || params[i].p1 < 0.0f || params[i].p1 > 1.0f) params[i].p1 = 0.5f;
         if (isnan(params[i].p2) || params[i].p2 < 0.0f || params[i].p2 > 1.0f) params[i].p2 = 0.5f;
+        if (isnan(params[i].p3) || params[i].p3 < 0.0f || params[i].p3 > 1.0f) params[i].p3 = 0.5f;
     }
 
     ps[0].locked = false;
     ps[1].locked = false;
+    ps[2].locked = false;
 
     led.begin();
     led.setBrightness(180);
@@ -683,8 +725,10 @@ void loop() {
                 // Lock pots for smooth pickup
                 float p1_curr = global_a0_val * (1.0f / 4095.0f);
                 float p2_curr = global_a1_val * (1.0f / 4095.0f);
+                float p3_curr = global_a2_val * (1.0f / 4095.0f);
                 ps[0].locked_val = p1_curr; ps[0].locked = true;
                 ps[1].locked_val = p2_curr; ps[1].locked = true;
+                ps[2].locked_val = p3_curr; ps[2].locked = true;
 
                 updatePageLED();
             }
@@ -725,8 +769,10 @@ void loop() {
     // Sample Pots with Pickup
     float p1_val = global_a0_val * (1.0f / 4095.0f);
     float p2_val = global_a1_val * (1.0f / 4095.0f);
+    float p3_val = global_a2_val * (1.0f / 4095.0f);
     checkPickup(0, p1_val, params[currentPage].p1);
     checkPickup(1, p2_val, params[currentPage].p2);
+    checkPickup(2, p3_val, params[currentPage].p3);
 
     updateSynthesisParams();
 
