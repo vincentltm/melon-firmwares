@@ -63,6 +63,13 @@ inline float soft_clip(float x) {
     return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
 }
 
+// ── West-Coast Multi-Stage Wavefolder (Buchla / Lockhart Style) ──
+inline float wavefold(float x, float fold) {
+    float in = x * fold;
+    // Sinusoidal fold with slight asymmetric bias produces aggressive metallic harmonics
+    return sinf(in) * 0.85f + asym_sat(in * 0.35f, 1.0f) * 0.15f;
+}
+
 // ── Exact Cytomic Simper SVF (State Variable Filter) ──
 struct Resonator {
     float g = 0.0f, R = 1.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;

@@ -115,6 +115,7 @@ BellVoice   bell_synth;
 FMVoice     fm_synth;
 TomVoice    tom_synth;
 BassVoice   bass_synth;
+IndustrialVoice industrial_synth;
 DrumSampler sampler;
 MasterBusFX master_fx;
 
@@ -169,11 +170,14 @@ void on_pwm_wrap() {
 
     if (req_trig_kick) {
         req_trig_kick = false;
+        master_fx.trigger_sidechain_duck(); // Instant sidechain pump on ANY kick!
         float vel = req_vel_kick;
         if (kit <= 2) {
             kick_synth.trigger(vel, kit);
-        } else if ((kit >= 3 && kit <= 9) || kit == 15) {
+        } else if ((kit >= 3 && kit <= 8) || kit == 15) {
             sampler.trigger_kick(kit, vel, params[0].p1, params[0].p2);
+        } else if (kit == 9) {
+            industrial_synth.trigger(0, vel);
         } else if (kit == 10) {
             bell_synth.trigger(0, vel);
         } else if (kit == 11) {
@@ -188,8 +192,10 @@ void on_pwm_wrap() {
         float vel = req_vel_snare;
         if (kit <= 2) {
             snare_synth.trigger(vel, kit);
-        } else if ((kit >= 3 && kit <= 9) || kit == 15) {
+        } else if ((kit >= 3 && kit <= 8) || kit == 15) {
             sampler.trigger_snare(kit, vel, params[1].p1, params[1].p2);
+        } else if (kit == 9) {
+            industrial_synth.trigger(1, vel);
         } else if (kit == 10) {
             bell_synth.trigger(1, vel);
         } else if (kit == 11) {
@@ -204,9 +210,11 @@ void on_pwm_wrap() {
         float vel = req_vel_hihat;
         if (kit <= 2) {
             hihat_synth.trigger(vel, kit);
-        } else if ((kit >= 3 && kit <= 9) || kit == 15) {
+        } else if ((kit >= 3 && kit <= 8) || kit == 15) {
             // Closed hihat triggers choking logic
             sampler.trigger_hihat(kit, vel, params[2].p1, params[2].p2, true);
+        } else if (kit == 9) {
+            industrial_synth.trigger(2, vel);
         } else if (kit == 10) {
             bell_synth.trigger(2, vel);
         } else if (kit == 11) {
@@ -252,9 +260,13 @@ void on_pwm_wrap() {
         out += snare_synth.process(kit);
         out += hihat_synth.process(kit);
     }
-    else if ((kit >= 3 && kit <= 9) || kit == 15) {
+    else if ((kit >= 3 && kit <= 8) || kit == 15) {
         // ── Sampled Kits (4-Point Cubic Hermite Engine) ──
         out += sampler.process();
+    }
+    else if (kit == 9) {
+        // ── Synthesized Industrial BIA Drum Engine (Kit 9) ──
+        out += industrial_synth.process();
     }
     else if (kit == 10) {
         // ── Modal Bells (Kit 10) ──
@@ -523,6 +535,8 @@ void updateSynthesisParams() {
         kick_synth.update_params(params[0].p1, params[0].p2, kit);
         snare_synth.update_params(params[1].p1, params[1].p2, kit);
         hihat_synth.update_params(params[2].p1, params[2].p2, kit);
+    } else if (kit == 9) {
+        industrial_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
     } else if (kit == 10) {
         bell_synth.update_params(params[0].p1, params[0].p2, params[1].p1, params[1].p2, params[2].p1, params[2].p2);
     } else if (kit == 11) {
@@ -556,6 +570,7 @@ void updateSynthesisParams() {
         snare_synth.reset();
         hihat_synth.reset();
         sampler.reset();
+        industrial_synth.reset();
         bell_synth.reset();
         fm_synth.reset();
         tom_synth.reset();

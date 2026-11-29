@@ -591,3 +591,145 @@ struct BassVoice {
         filter.reset();
     }
 };
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  8. INDUSTRIAL BIA PERCUSSION ENGINE (Noise Engineering Style)
+// ═════════════════════════════════════════════════════════════════════════════
+struct IndustrialVoice {
+    // Voice 0: Industrial Wavefolded Kick
+    float k_phase = 0.0f;
+    float k_env = 0.0f;
+    float k_pitch_env = 0.0f;
+    float k_base_inc = 0.001f;
+    float k_decay = 0.999f;
+    float k_fold = 2.0f;
+    float k_vel = 1.0f;
+
+    // Voice 1: Inharmonic Folded Snare / Metal Perc
+    float s_phase1 = 0.0f, s_phase2 = 0.0f;
+    float s_env = 0.0f;
+    float s_inc1 = 0.004f, s_inc2 = 0.009f;
+    float s_decay = 0.997f;
+    float s_fold = 2.5f;
+    float s_vel = 1.0f;
+    Resonator s_metal_filter;
+    uint32_t rng = 98765;
+
+    // Voice 2: Metallic Clang / Cymbal
+    float h_phase[3] = {0.0f};
+    float h_inc[3] = {0.0f};
+    float h_env = 0.0f;
+    float h_decay = 0.995f;
+    float h_fold = 3.0f;
+    float h_vel = 1.0f;
+    Resonator h_bandpass;
+
+    inline void trigger(int voice_idx, float vel) {
+        if (voice_idx == 0) {
+            k_vel = vel;
+            k_env = vel;
+            k_pitch_env = vel;
+            k_phase = 0.0f;
+        } else if (voice_idx == 1) {
+            s_vel = vel;
+            s_env = vel;
+            s_phase1 = 0.0f;
+            s_phase2 = 0.0f;
+        } else {
+            h_vel = vel;
+            h_env = vel;
+            h_phase[0] = h_phase[1] = h_phase[2] = 0.0f;
+        }
+    }
+
+    inline void update_params(float p1_k, float p2_k, float p1_s, float p2_s, float p1_h, float p2_h) {
+        // Kick: P1 = Base pitch & sweep depth; P2 = Wavefold amount & decay
+        float k_hz = 35.0f + p1_k * 65.0f;
+        k_base_inc = k_hz * INV_FS;
+        float k_dec_sec = 0.06f + p2_k * p2_k * 1.5f;
+        k_decay = expf(-1.0f / (k_dec_sec * AUDIO_FS));
+        k_fold = 1.2f + p2_k * 5.0f; // 1.2 to 6.2 fold intensity
+
+        // Snare: P1 = Inharmonic ratio/tune; P2 = Fold & decay
+        float s_f0 = 120.0f + p1_s * 250.0f;
+        s_inc1 = s_f0 * INV_FS;
+        s_inc2 = s_f0 * (1.618f + p1_s * 1.5f) * INV_FS; // Golden ratio inharmonic spread
+        float s_dec_sec = 0.05f + p2_s * p2_s * 0.7f;
+        s_decay = expf(-1.0f / (s_dec_sec * AUDIO_FS));
+        s_fold = 1.5f + p2_s * 4.5f;
+        s_metal_filter.set(1500.0f + p1_s * 3000.0f, 3.0f, AUDIO_FS);
+
+        // Clang: P1 = Frequency cluster; P2 = Fold & Decay
+        float h_f0 = 400.0f + p1_h * 1200.0f;
+        h_inc[0] = h_f0 * INV_FS;
+        h_inc[1] = h_f0 * 1.414f * INV_FS;
+        h_inc[2] = h_f0 * 2.732f * INV_FS;
+        float h_dec_sec = 0.04f + p2_h * p2_h * 0.9f;
+        h_decay = expf(-1.0f / (h_dec_sec * AUDIO_FS));
+        h_fold = 1.5f + p2_h * 5.0f;
+        h_bandpass.set(3000.0f + p1_h * 5000.0f, 2.5f, AUDIO_FS);
+    }
+
+    inline float process() {
+        float out = 0.0f;
+
+        // ── 1. Industrial Folded Kick ──
+        if (k_env > 0.0005f) {
+            float sweep = k_pitch_env * k_pitch_env * 280.0f * INV_FS;
+            k_phase += k_base_inc + sweep;
+            if (k_phase >= 1.0f) k_phase -= 1.0f;
+
+            float raw = sinf(k_phase * TWO_PI);
+            float fold_drive = k_fold * (1.0f + (k_vel - 1.0f) * 0.8f);
+            float folded = wavefold(raw, fold_drive) * k_env;
+
+            out += soft_clip(folded * 1.3f) * 0.85f;
+            k_pitch_env *= 0.965f;
+            k_env *= k_decay;
+        }
+
+        // ── 2. Inharmonic Folded Snare ──
+        if (s_env > 0.0005f) {
+            s_phase1 += s_inc1; if (s_phase1 >= 1.0f) s_phase1 -= 1.0f;
+            s_phase2 += s_inc2; if (s_phase2 >= 1.0f) s_phase2 -= 1.0f;
+
+            float tone1 = sinf(s_phase1 * TWO_PI);
+            float tone2 = sinf(s_phase2 * TWO_PI);
+            float folded = wavefold(tone1 + tone2 * 0.7f, s_fold);
+
+            float white = rand_bipolar(rng);
+            s_metal_filter.process(white * 0.3f + folded * 0.7f);
+
+            out += soft_clip(s_metal_filter.bp * 1.5f) * s_env * s_vel * 0.75f;
+            s_env *= s_decay;
+        }
+
+        // ── 3. Metallic Folded Clang ──
+        if (h_env > 0.0005f) {
+            for (int i = 0; i < 3; i++) {
+                h_phase[i] += h_inc[i];
+                if (h_phase[i] >= 1.0f) h_phase[i] -= 1.0f;
+            }
+            float cluster = (sinf(h_phase[0] * TWO_PI) +
+                             sinf(h_phase[1] * TWO_PI) * 0.8f +
+                             sinf(h_phase[2] * TWO_PI) * 0.6f) * 0.45f;
+            float folded = wavefold(cluster, h_fold);
+            h_bandpass.process(folded);
+
+            out += h_bandpass.bp * h_env * h_vel * 0.70f;
+            h_env *= h_decay;
+        }
+
+        return out;
+    }
+
+    inline void reset() {
+        k_env = s_env = h_env = 0.0f;
+        k_pitch_env = 0.0f;
+        k_phase = s_phase1 = s_phase2 = 0.0f;
+        h_phase[0] = h_phase[1] = h_phase[2] = 0.0f;
+        s_metal_filter.reset();
+        h_bandpass.reset();
+    }
+};
+

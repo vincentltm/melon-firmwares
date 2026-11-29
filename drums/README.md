@@ -1,6 +1,6 @@
 # Generative Drum Synthesizer
 
-A state-of-the-art 15-kit, 3-voice drum machine and generative groove engine for the RP2350. Built on a dual-core architecture running at 44.1 kHz, it combines circuit-modeled analog synthesis (Bridged-T kick, coupled dual-membrane snare, 808 Schmitt-trigger clusters), a 4-point Cubic Hermite sample engine with hihat voice choking, a probabilistic Grids sequencer, and a master bus with tape delay, Freeverb, an SSL-style glue compressor, and a resonant DJ filter.
+A state-of-the-art 15-kit, 3-voice drum machine and generative groove engine for the RP2350. Built on a dual-core architecture running at 44.1 kHz, it combines circuit-modeled analog synthesis (Bridged-T kick, coupled dual-membrane snare, 808 Schmitt-trigger clusters), wavefolded industrial percussion (BIA style), a 4-point Cubic Hermite sample engine with hihat voice choking, a probabilistic Grids sequencer, and a master bus with tape delay, a Jon Dattorro figure-eight plate reverb, kick-to-FX sidechain ducking, an SSL-style glue compressor, and a multi-stage wavefolding DJ filter.
 
 ## Controls
 
@@ -21,8 +21,8 @@ The UI consists of 8 pages, navigated via push button with WS2812B RGB LED color
 - **2. Orange:** Snare (Pot 1: Tune/Membrane, Pot 2: Snappy Noise & Decay)
 - **3. Yellow:** Hihat (Pot 1: Color/Tune, Pot 2: Decay & Choke)
 - **4. Cyan:** Tape Delay (Pot 1: Time / Clock Division, Pot 2: Feedback & Mix)
-- **5. Green:** Room Reverb (Pot 1: Room Size, Pot 2: Reverb Mix)
-- **6. Blue:** Master DJ (Pot 1: LP/HP Resonant Filter, Pot 2: Drive & Saturation)
+- **5. Green:** Plate Reverb (Pot 1: Decay Length, Pot 2: Reverb Mix)
+- **6. Blue:** Master DJ (Pot 1: LP/HP Resonant Filter, Pot 2: Drive & Multi-Stage Wavefold)
 - **7. Purple:** Kit Selection (Pot 1: Kit Select, Pot 2: Master Volume Trim)
 - **8. Ice White:** Grids Sequencer (Pot 1: X Map Pattern Style, Pot 2: Y Map Event Density)
 
@@ -45,13 +45,18 @@ On the Kit Configuration page (Purple), the first potentiometer selects one of 1
 - **Cyan:** LinnDrum (Sampled)
 - **Light Blue:** Simmons SDS-V (Sampled)
 - **Blue:** Rock Drumkit (Sampled)
-- **Purple:** Grit / Industrial (Sampled)
+- **Purple:** Industrial BIA (Wavefolded Kick, Inharmonic Snare, Metallic Clang)
 - **Violet:** Modal Bells (Physical Modeling)
 - **Magenta:** FM Percussion (2-Op Phase Modulation with Feedback)
 - **Hot Pink:** Analog Toms (Pitch-Gliding Bridged-T)
 - **White:** VA 303 Bassline (Diode-Ladder Saturation & Accent)
 - **Amber:** External Audio FX Loop (Audio Input Processor)
 - **Silver (Optional):** User Custom Sample Kit
+
+## Master Bus & Sound Design
+- **Jon Dattorro Plate Reverb:** Emulates the classic figure-eight plate reverb topology with 4 series allpass diffusers and cross-coupled damped delay lines for a dense, silky room wash without metallic resonance.
+- **Kick-to-FX Sidechain Ducking:** Any time the kick strikes, wet delay and reverb returns are instantaneously ducked by ~13 dB and smoothly recover over 120 ms, keeping kick transients punchy and clear while ambient tails breathe between beats.
+- **Multi-Stage Wavefolder:** On the Master DJ page, turning Pot 2 past 12 o'clock smoothly engages West-Coast wavefolding for aggressive, harmonically rich modular overdrive.
 
 ## Dual-Core Architecture
 - **Core 0:** Manages UI, button state machine, pot sampling with pickup smoothing, EEPROM persistence, Grids sequencer logic, and WS2812B LED transmission.
