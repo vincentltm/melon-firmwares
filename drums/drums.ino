@@ -302,8 +302,7 @@ void on_pwm_wrap() {
         if (kit <= 2) {
             hihat_synth.trigger(vel, kit);
         } else if ((kit >= 3 && kit <= 9) || kit == 16) {
-            // Closed hihat triggers choking logic
-            sampler.trigger_hihat(kit, vel, params[2].p1, params[2].p2, params[2].p3, true);
+            sampler.trigger_hihat(kit, vel, params[2].p1, params[2].p2, params[2].p3);
         } else if (kit == 10) {
             industrial_synth.trigger(2, vel);
         } else if (kit == 11) {

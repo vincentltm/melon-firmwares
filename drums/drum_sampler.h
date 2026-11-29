@@ -69,7 +69,14 @@ struct SampleChannel {
             env *= decay_coeff;
         }
 
-        return sample_val * vel * env;
+        // Anti-click micro-fadeout in the last 32 samples of the buffer
+        float end_fade = 1.0f;
+        float remaining = (float)(current_len - 2) - pos;
+        if (remaining < 32.0f && remaining > 0.0f) {
+            end_fade = remaining * (1.0f / 32.0f);
+        }
+
+        return sample_val * vel * env * end_fade;
     }
 
     inline void reset() {
@@ -125,7 +132,13 @@ struct DrumSampler {
             case 9: // Grit / Industrial
                 if (voice == VOICE_KICK)  { tbl = kick_grit; len = KICK_GRIT_LEN; }
                 if (voice == VOICE_SNARE) { tbl = snare_grit; len = SNARE_GRIT_LEN; }
-                if (voice == VOICE_HIHAT) { tbl = hihat_grit; len = HIHAT_GRIT_LEN; }
+                if (voice == VOICE_HIHAT) {
+                    #if HIHAT_GRIT_LEN > 1
+                        tbl = hihat_grit; len = HIHAT_GRIT_LEN;
+                    #else
+                        tbl = tr909_h; len = TR909_H_LEN; // Fallback to 909 hat for Grit kit
+                    #endif
+                }
                 break;
 #if HAS_USER_KIT
             case 16: // User Custom Kit
@@ -135,9 +148,9 @@ struct DrumSampler {
                 break;
 #endif
             default:
-                if (voice == VOICE_KICK)  { tbl = kick_grit; len = KICK_GRIT_LEN; }
-                if (voice == VOICE_SNARE) { tbl = snare_grit; len = SNARE_GRIT_LEN; }
-                if (voice == VOICE_HIHAT) { tbl = hihat_grit; len = HIHAT_GRIT_LEN; }
+                if (voice == VOICE_KICK)  { tbl = tr909_k; len = TR909_K_LEN; }
+                if (voice == VOICE_SNARE) { tbl = tr909_s; len = TR909_S_LEN; }
+                if (voice == VOICE_HIHAT) { tbl = tr909_h; len = TR909_H_LEN; }
                 break;
         }
     }
@@ -152,13 +165,15 @@ struct DrumSampler {
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
         kick_drive = 1.0f + p3 * p3 * 4.5f; // Analog tape drive & saturation
 
-        // Pot 2: Dynamic sample decay/gate (25ms click to full natural sample tail)
+        // Pot 2: Dynamic sample decay/gate
+        // p2 >= 0.70: 100% natural, un-gated recorded sample tail!
+        // p2 < 0.70: Smooth musical studio gate (20ms micro-click to 700ms body)
         float decay_coeff;
-        if (p2 >= 0.88f) {
-            decay_coeff = 1.0f; // Full natural recorded tail
+        if (p2 >= 0.70f) {
+            decay_coeff = 1.0f; // 100% natural recorded tail, no cut off
         } else {
-            float norm = p2 / 0.88f;
-            float tau = 0.005f + norm * norm * 0.12f;
+            float norm = p2 / 0.70f;
+            float tau = 0.005f + norm * norm * 0.25f;
             decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
         }
         kick.trigger(tbl, len, vel, pitch_inc, decay_coeff);
@@ -170,36 +185,45 @@ struct DrumSampler {
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
         snare_drive = 1.0f + p3 * p3 * 2.5f;
 
-        // Pot 2: Dynamic sample decay/gate (15ms crack to full wire rattle)
+        // Pot 2: Dynamic sample decay/gate
+        // p2 >= 0.70: 100% natural, un-gated recorded sample tail!
+        // p2 < 0.70: Smooth musical studio gate (15ms crack to 550ms full acoustic rattle)
         float decay_coeff;
-        if (p2 >= 0.88f) {
-            decay_coeff = 1.0f;
+        if (p2 >= 0.70f) {
+            decay_coeff = 1.0f; // 100% natural recorded tail, no cut off
         } else {
-            float norm = p2 / 0.88f;
-            float tau = 0.0035f + norm * norm * 0.09f;
+            float norm = p2 / 0.70f;
+            float tau = 0.004f + norm * norm * 0.20f;
             decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
         }
         snare.trigger(tbl, len, vel, pitch_inc, decay_coeff);
     }
 
-    inline void trigger_hihat(int kit, float vel, float p1, float p2, float p3, bool is_closed = false) {
+    inline void trigger_hihat(int kit, float vel, float p1, float p2, float p3) {
         const int16_t* tbl; int len;
         get_sample_info(kit, VOICE_HIHAT, tbl, len);
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
         hihat_drive = 1.0f + p3 * 2.0f;
 
-        // Pot 2: Dynamic sample decay/gate (12ms tick to full open sizzle)
+        // Pot 2: Closed vs Open Hihat morph
+        // p2 < 0.38: Tight, crisp closed hihat (15ms to 75ms)
+        // 0.38 <= p2 < 0.70: Half-open sizzling hihat (80ms to 350ms)
+        // p2 >= 0.70: Full un-gated open hihat shimmer (100% natural recorded tail)!
+        bool is_closed = (p2 < 0.38f);
         float decay_coeff;
-        if (p2 >= 0.88f && !is_closed) {
-            decay_coeff = 1.0f;
+        if (p2 >= 0.70f) {
+            decay_coeff = 1.0f; // 100% natural recorded tail!
+        } else if (is_closed) {
+            float norm = p2 / 0.38f;
+            float tau = 0.003f + norm * norm * 0.018f;
+            decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
         } else {
-            float norm = p2 / 0.88f;
-            if (norm > 1.0f) norm = 1.0f;
-            float tau = (is_closed ? 0.002f : 0.005f) + norm * norm * (is_closed ? 0.025f : 0.12f);
+            float norm = (p2 - 0.38f) / 0.32f;
+            float tau = 0.025f + norm * norm * 0.12f;
             decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
         }
 
-        // Closed hihat chokes any ringing open hihat cleanly
+        // Closed hihat smoothly chokes any ringing open tail without clicks
         if (is_closed && hihat.env > 0.05f) {
             hihat.choke();
         }
