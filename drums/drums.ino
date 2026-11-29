@@ -476,22 +476,28 @@ void advanceGrids() {
 
     if (kit == 14) {
         // ── Expressive 303 Generative Bassline ──
+        float chaos = params[7].p3; // Pot 3: Humanize / Slide / Accent Chaos
         float thresh = 0.99f - (y * 0.95f);
         float k_prob = get_grids_prob(k_map, x, grids.step);
         float s_prob = get_grids_prob(s_map, x, grids.step);
         float h_prob = get_grids_prob(h_map, x, grids.step);
 
         static bool prev_active = false;
-        if (k_prob > thresh) {
-            bool is_tie = (prev_active && s_prob > 0.5f);
-            bool is_slide = (s_prob > 0.70f);
-            bool is_accent = (h_prob > 0.82f);
+        bool note_active = (k_prob > thresh);
+        if (!note_active && chaos > 0.50f && (rand() % 100) < (int)((chaos - 0.50f) * 45.0f)) {
+            note_active = true; // Probabilistic note fill
+        }
+
+        if (note_active) {
+            bool is_tie = (prev_active && (s_prob > 0.5f || (chaos > 0.35f && (rand() % 100) < 25)));
+            bool is_slide = (s_prob > 0.70f || (chaos > 0.40f && (rand() % 100) < (int)(chaos * 40.0f)));
+            bool is_accent = (h_prob > 0.82f || (chaos > 0.30f && (rand() % 100) < (int)(chaos * 35.0f)));
 
             int scale_idx = (int)(x * 3.99f);
             int note_idx  = (int)(h_prob * 6.99f);
             int note = scales[scale_idx][note_idx];
 
-            if (h_prob > 0.70f) note += 12;
+            if (h_prob > 0.70f || (chaos > 0.65f && (rand() % 100) < 30)) note += 12;
             else if (h_prob < 0.28f && x > 0.45f) note -= 12;
 
             float base_pitch = 30.0f + params[0].p1 * 40.0f;
@@ -506,27 +512,64 @@ void advanceGrids() {
             prev_active = false;
         }
     } else {
-        // ── Standard Grids Drum Patterns with Dynamic Accents ──
-        float chaos = params[7].p3; // Pot 3: Swing / Chaos / Dynamic Accent
+        // ── Standard Grids Drum Patterns: Humanize, Ghost Notes & Generative Fills ──
+        float chaos = params[7].p3; // Pot 3: Humanize (0..0.35) -> Ghost Notes (0.35..0.70) -> Turnaround Fills (0.70..1.0)
         float thresh = 0.99f - (y * 0.98f);
-        float k_p = get_grids_prob(k_map, x, grids.step);
-        float s_p = get_grids_prob(s_map, x, grids.step);
-        float h_p = get_grids_prob(h_map, x, grids.step);
+        int step = grids.step;
 
-        if (k_p > thresh && k_p > 0.01f) {
-            float vel = (k_p > 0.85f) ? 1.20f : ((k_p > 0.40f) ? 0.85f : 0.55f);
-            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.003f * chaos;
-            trigger_kick_voice(vel);
+        float k_p = get_grids_prob(k_map, x, step);
+        float s_p = get_grids_prob(s_map, x, step);
+        float h_p = get_grids_prob(h_map, x, step);
+
+        // Turnaround fill zone (steps 12..15, beat 4 of measure)
+        bool is_turnaround = (step >= 12);
+        float fill_boost = (is_turnaround && chaos > 0.55f) ? (chaos - 0.55f) * 1.8f : 0.0f;
+
+        // 1. Kick Trigger
+        bool k_hit = (k_p > thresh && k_p > 0.01f);
+        if (!k_hit && chaos > 0.75f && (rand() % 100) < (int)((chaos - 0.75f) * 55.0f)) {
+            k_hit = true; // Off-beat syncopated kick hit
         }
-        if (s_p > thresh && s_p > 0.01f) {
-            float vel = (s_p > 0.85f) ? 1.20f : ((s_p > 0.40f) ? 0.85f : 0.55f);
-            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.003f * chaos;
-            trigger_snare_voice(vel);
+        if (k_hit) {
+            float vel = (k_p > 0.85f) ? 1.20f : ((k_p > 0.40f) ? 0.85f : 0.60f);
+            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.0025f * chaos;
+            trigger_kick_voice(constrain(vel, 0.40f, 1.35f));
         }
-        if (h_p > thresh && h_p > 0.01f) {
+
+        // 2. Snare Trigger & Ghost Fills
+        bool s_hit = (s_p > thresh && s_p > 0.01f);
+        bool s_ghost = false;
+        if (!s_hit) {
+            if (fill_boost > 0.1f && (rand() % 100) < (int)(fill_boost * 75.0f)) {
+                s_hit = true; // Snare roll / fill on turnaround!
+            } else if (chaos > 0.30f && (step == 3 || step == 7 || step == 11 || step == 15) && (rand() % 100) < (int)(chaos * 45.0f)) {
+                s_ghost = true; // Off-beat ghost snare
+            }
+        }
+        if (s_hit || s_ghost) {
+            float vel;
+            if (s_ghost) {
+                vel = 0.38f + (rand() % 120) * 0.001f; // Delicate human ghost note
+            } else {
+                vel = (s_p > 0.85f) ? 1.20f : ((s_p > 0.40f) ? 0.85f : 0.60f);
+                if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.0025f * chaos;
+            }
+            trigger_snare_voice(constrain(vel, 0.35f, 1.35f));
+        }
+
+        // 3. Hihat Trigger & Ratchet Fills
+        bool h_hit = (h_p > thresh && h_p > 0.01f);
+        if (!h_hit) {
+            if (fill_boost > 0.2f && (rand() % 100) < (int)(fill_boost * 80.0f)) {
+                h_hit = true; // Fast turnaround hihat sizzle roll
+            } else if (chaos > 0.25f && (rand() % 100) < (int)(chaos * 35.0f)) {
+                h_hit = true; // Random hihat shuffle tap
+            }
+        }
+        if (h_hit) {
             float vel = (h_p > 0.85f) ? 1.15f : ((h_p > 0.40f) ? 0.80f : 0.50f);
-            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.003f * chaos;
-            trigger_hihat_voice(vel);
+            if (chaos > 0.05f) vel += ((rand() % 200) - 100) * 0.0025f * chaos;
+            trigger_hihat_voice(constrain(vel, 0.35f, 1.30f));
         }
     }
 }
