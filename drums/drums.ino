@@ -139,9 +139,12 @@ void on_pwm_wrap() {
     // ── 1. Hardware ADC Sampling & Dual-Domain Pot3 / Trigger Extraction ──
     static uint16_t adc_sample_phase = 0;
     static uint16_t raw_a2 = 2048;
-    static float pot3_baseline = 2048.0f;
-    static uint16_t trig3_lockout = 0;
+    static float pot3_baseline = -1.0f;
     static uint16_t raw_a2_prev = 2048;
+    static bool trig3_armed = true;
+    static uint16_t trig3_holdoff = 0;
+    static uint16_t trig3_stuck = 0;
+    static int last_kit_seen = -1;
 
     if (current_kit == 15) {
         // Kit 15: External Audio DSP (Direct 44.1 kHz sampling on A2)
@@ -180,29 +183,59 @@ void on_pwm_wrap() {
             adc_select_input(2);
             raw_a2 = adc_read();
 
-            if (trig3_lockout > 0) {
-                trig3_lockout--;
-                // Baseline is FROZEN during pulse to eliminate knob parameter jitter!
-            } else {
-                int drop_step = (int)raw_a2_prev - (int)raw_a2;
-                float drop_delta = pot3_baseline - (float)raw_a2;
+            // First boot or kit transition initialization
+            if (pot3_baseline < 0.0f || current_kit != last_kit_seen) {
+                pot3_baseline = (float)raw_a2;
+                raw_a2_prev = raw_a2;
+                last_kit_seen = current_kit;
+                trig3_armed = false;
+                trig3_holdoff = 220; // 10ms settling @ 22kHz
+                trig3_stuck = 0;
+            }
 
-                if (drop_step > 220 || drop_delta > 380.0f) {
-                    // Instant Eurorack trigger detected!
-                    trig3_lockout = 660; // 15ms refractory lockout @ 44.1kHz
-                    float trig_vel = 0.70f + (drop_delta > 380.0f ? (drop_delta - 380.0f) * (0.60f / 1600.0f) : 0.20f);
-                    if (trig_vel > 1.35f) trig_vel = 1.35f;
+            int drop_step = (int)raw_a2_prev - (int)raw_a2;
+            float drop_delta = pot3_baseline - (float)raw_a2;
+
+            if (trig3_armed) {
+                // Instant leading edge of Eurorack trigger (dV/dt > 180 counts in 45us)
+                // or sharp pulse drop > 80 counts with depth > 300 counts.
+                // Knob rotations NEVER exceed ~10 counts/sample!
+                if (drop_step > 180 || (drop_step > 80 && drop_delta > 300.0f)) {
+                    trig3_armed = false;
+                    trig3_holdoff = 440; // 20ms refractory lockout @ 22kHz
+                    trig3_stuck = 0;
+
+                    float drop_depth = (drop_delta > 0.0f) ? drop_delta : (float)drop_step;
+                    float trig_vel = 0.70f + constrain((drop_depth - 180.0f) * (0.65f / 1500.0f), 0.0f, 0.65f);
 
                     if (is_grids_mode) {
-                        grids.step = 15; // Sync reset
+                        grids.step = 15; // Eurorack Reset pulse
                     } else {
                         req_vel_hihat = trig_vel;
                         req_trig_hihat = true;
                     }
                     ledTrigReq = true;
                 } else {
-                    // Smooth tracking for human potentiometer turning
-                    pot3_baseline += ((float)raw_a2 - pot3_baseline) * 0.010f;
+                    // Smooth tracking for human potentiometer turning (tau ~ 2.3ms)
+                    pot3_baseline += ((float)raw_a2 - pot3_baseline) * 0.020f;
+                }
+            } else {
+                // Disarmed: decrement lockout holdoff
+                if (trig3_holdoff > 0) trig3_holdoff--;
+
+                // Re-arm when voltage returns back up to baseline (hysteresis)
+                bool returned = ((float)raw_a2 >= pot3_baseline - 140.0f);
+                if (trig3_holdoff == 0 && returned) {
+                    trig3_armed = true;
+                    trig3_stuck = 0;
+                } else if (trig3_holdoff == 0 && !returned) {
+                    // Failsafe timeout for held gates, static CV offsets, or CW knob turns
+                    trig3_stuck++;
+                    if (trig3_stuck > 660) { // ~30ms after holdoff (total ~50ms from trigger)
+                        pot3_baseline = (float)raw_a2;
+                        trig3_armed = true;
+                        trig3_stuck = 0;
+                    }
                 }
             }
             raw_a2_prev = raw_a2;
