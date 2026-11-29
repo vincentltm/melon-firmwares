@@ -1,65 +1,61 @@
 # Generative Drum Synthesizer
 
-A 15-kit, 3-voice drum machine for the RP2350. Features include real-time synthesis, waveguided resonators, sample playback, a probabilistic Grids sequencer, and a master bus with an SSL-style compressor and DJ filter.
+A state-of-the-art 15-kit, 3-voice drum machine and generative groove engine for the RP2350. Built on a dual-core architecture running at 44.1 kHz, it combines circuit-modeled analog synthesis (Bridged-T kick, coupled dual-membrane snare, 808 Schmitt-trigger clusters), a 4-point Cubic Hermite sample engine with hihat voice choking, a probabilistic Grids sequencer, and a master bus with tape delay, Freeverb, an SSL-style glue compressor, and a resonant DJ filter.
+
+## Controls
+
+| Control | Function |
+|---|---|
+| **POT1** | Current page parameter 1 (Pickup logic enabled) |
+| **POT2** | Current page parameter 2 (Pickup logic enabled) |
+| **IN1** | Trigger 1 (Kick) / Grids External Clock input / Delay Sync (Ext Audio) |
+| **IN2** | Trigger 2 (Snare) / Grids Quantized 4-step Fill |
+| **CV** | Trigger 3 (Hihat) / 1V/Oct Bassline pitch / Live External Audio input |
+| **Button** | Navigation: Short (< 350ms) = Next page, Medium (350–1000ms) = Prev page, Long (> 1s) = Toggle Grids Mode |
+| **OUT** | 10-bit PWM Audio Output @ 44.1 kHz (244 kHz carrier) |
 
 ## Navigation and Interface
-The UI consists of 8 pages, navigated via push button. The RGB LED indicates the active page. Parameters are modified using the two potentiometers.
+The UI consists of 8 pages, navigated via push button with WS2812B RGB LED color indication:
 
-- **Short Press** (< 350ms): Next page.
-- **Medium Press** (350ms - 1000ms): Previous page.
-- **Long Press** (> 1000ms): Toggles Grids Sequencer Mode. When disabled, the module expects external triggers.
+- **1. Red:** Kick (Pot 1: Tune/Pitch, Pot 2: Decay & Punch)
+- **2. Orange:** Snare (Pot 1: Tune/Membrane, Pot 2: Snappy Noise & Decay)
+- **3. Yellow:** Hihat (Pot 1: Color/Tune, Pot 2: Decay & Choke)
+- **4. Cyan:** Tape Delay (Pot 1: Time / Clock Division, Pot 2: Feedback & Mix)
+- **5. Green:** Room Reverb (Pot 1: Room Size, Pot 2: Reverb Mix)
+- **6. Blue:** Master DJ (Pot 1: LP/HP Resonant Filter, Pot 2: Drive & Saturation)
+- **7. Purple:** Kit Selection (Pot 1: Kit Select, Pot 2: Master Volume Trim)
+- **8. Ice White:** Grids Sequencer (Pot 1: X Map Pattern Style, Pot 2: Y Map Event Density)
 
 ## Grids Sequencer
-The module features a 3-track probabilistic sequencer inspired by Mutable Instruments Grids. In Grids Mode, it generates patterns based on a 2D "map" of drum styles.
-- **Pot 1 (X)**: Navigates the pattern map (style/complexity).
-- **Pot 2 (Y)**: Controls pattern density (event probability).
-- **Trig 1 (IN1)**: Clock input.
-- **Trig 2 (IN2)**: Triggers a 4-step quantized Fill (maximum density).
-
-### UI Pages
-1. Red: Kick (Pitch, Decay)
-2. Orange: Snare (Pitch, Decay)
-3. Yellow: Hihat (Pitch, Decay)
-4. Cyan: Tape Delay (Division, FB/Mix)
-5. Green: Reverb (Size, Mix)
-6. Blue: Master DJ (Filter, Drive)
-7. Kit Color: Kit Selection (Pot 1), Master Volume (Pot 2)
-8. Ice White: Grids (X/Y Map)
+The module features a 3-track probabilistic sequencer inspired by Mutable Instruments Grids. In Grids Mode, it generates beats driven by an external clock on **IN1**:
+- **Pot 1 (X)**: Navigates the 2D pattern map (groove style and rhythmic complexity).
+- **Pot 2 (Y)**: Controls event probability density with dynamic accent tiers (ghost notes, standard hits, accented punch).
+- **Trig 1 (IN1)**: External clock pulse input.
+- **Trig 2 (IN2)**: Triggers a quantized 4-step maximum density fill.
 
 ## Drum Kits
-On the Kit Configuration page, the first potentiometer selects one of 15 available kits (16 if a User Kit is compiled). LED color indicates the selected kit:
+On the Kit Configuration page (Purple), the first potentiometer selects one of 15 available kits (16 if a custom user kit is compiled):
 
-- Red: 808 (Synthesized)
-- Orange: 909 (Synthesized)
-- Yellow: Realistic (Synthesized)
-- Lime: TR-808 (Sampled)
-- Green: TR-909 (Sampled)
-- Spring Green: TR-606 (Sampled)
-- Cyan: LinnDrum (Sampled)
-- Light Blue: Simmons SDS-V (Sampled)
-- Blue: Rock Drumkit (Sampled)
-- Purple: Grit / Industrial (Sampled)
-- Violet: Modal Bells (Physical Modeling)
-- Magenta: FM Percussion (2-Op FM Synthesis)
-- Hot Pink: Analog Toms (Pinged Resonant Filters)
-- White: VA Bassline Generator (Virtual Analog TB-303 style synth)
-- Silver (Optional): User Custom Sample Kit
-- Amber: External Audio FX Loop (Audio Input Processing)
+- **Red:** 808 (Synthesized Bridged-T)
+- **Orange:** 909 (Synthesized Punch)
+- **Yellow:** Realistic (Physical Membrane & Waveguide)
+- **Lime:** TR-808 (Sampled)
+- **Green:** TR-909 (Sampled)
+- **Spring Green:** TR-606 (Sampled)
+- **Cyan:** LinnDrum (Sampled)
+- **Light Blue:** Simmons SDS-V (Sampled)
+- **Blue:** Rock Drumkit (Sampled)
+- **Purple:** Grit / Industrial (Sampled)
+- **Violet:** Modal Bells (Physical Modeling)
+- **Magenta:** FM Percussion (2-Op Phase Modulation with Feedback)
+- **Hot Pink:** Analog Toms (Pitch-Gliding Bridged-T)
+- **White:** VA 303 Bassline (Diode-Ladder Saturation & Accent)
+- **Amber:** External Audio FX Loop (Audio Input Processor)
+- **Silver (Optional):** User Custom Sample Kit
 
-## VA Bassline (Kit 13)
-Kit 13 replaces drum synthesis with a dual PolyBLEP sawtooth synth and resonant SVF.
-- **Manual Mode**: IN1 (Gate), IN2 (Accent), CV IN (1V/Oct).
-- **Grids Mode**: Generative bass patterns based on X/Y selection.
-- **Scale Selection (Grids Y)**: Pentatonic, Dorian, Phrygian, Octaves/Fifths.
-- **Parameters**: Red (Pitch, Saw/Sq Shape), Orange (Cutoff, Filter Env), Yellow (Res, Decay Time).
-
-## External Audio FX Loop (Kit 14)
-Kit 14 bypasses internal synthesis and sequencing to act as a dedicated effects processor for an external audio signal.
-
-- **Audio Input**: The external audio signal is fed into the **CV IN (A2)** jack.
-- **Delay Sync**: The **Trig 1 (IN1)** jack acts as a clock/sync input for the Tape Delay.
-- **Processing**: The signal runs through the Tape Delay, Room Reverb, Master DJ Filter, and SSL-style Master Bus Compressor. A 4-point moving average filter and noise gate eliminate ADC switching whine and hiss.
-- **UI Changes**: The drum parameter pages (Red, Orange, Yellow) and Grids page (White) are hidden to streamline navigation.
+## Dual-Core Architecture
+- **Core 0:** Manages UI, button state machine, pot sampling with pickup smoothing, EEPROM persistence, Grids sequencer logic, and WS2812B LED transmission.
+- **Core 1:** Dedicated audio DSP running at 44.1 kHz. Isolation guarantees zero audio jitter or clicks from LED bitbanging or flash operations.
 
 ## Custom User Sample Kit
 Custom drum samples can be compiled into the firmware:
@@ -68,17 +64,6 @@ Custom drum samples can be compiled into the firmware:
 3. Run the master script: `python samples/process_samples.py`. This regenerates the entire `drum_samples.h`.
 4. Flash the firmware. The custom kit will be accessible as Kit 15, immediately before the External Audio FX kit.
 
-## Sample Sources
-The sample arrays are stored in PROGMEM and interpolated in real-time. The samples utilized in this project are sourced from the public domain:
-- Vintage Drum Machines (TR-909, TR-808, TR-606, LinnDrum, Simmons SDS-V): Sourced from the "Drum Machines Collection" archive (https://archive.org/download/drum-machines-collection).
-- Legacy Samples (Rock, Grit): Sourced from LMMS and public domain acoustic sample libraries.
-- This firmware is designed for the WGD Melon hardware based on HAGIWO Mod 2, featuring a generative engine based on the open-source Grids sequencer by Émilie Gillet (Mutable Instruments).
+## Author
 
-## Build Instructions
-1. Install the `arduino-cli`.
-2. Install the RP2040/RP2350 board package (`rp2040:rp2040`).
-3. Compile the firmware:
-   `arduino-cli compile --fqbn rp2040:rp2040:seeed_xiao_rp2350 --export-binaries drums.ino`
-4. Flash the resulting `.uf2` file in the `build/` directory to the microcontroller while in BOOTSEL mode.
-
-Created by Vincent with the help of Gemini.
+Vincent, with the help of Gemini.

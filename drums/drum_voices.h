@@ -1,0 +1,593 @@
+#pragma once
+#include <Arduino.h>
+#include <math.h>
+#include "dsp_math.h"
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  1. KICK SYNTHESIS ENGINE (808, 909, Realistic)
+// ═════════════════════════════════════════════════════════════════════════════
+struct KickVoice {
+    float env = 0.0f;
+    float pitch_env1 = 0.0f; // Fast transient pitch drop (knock/click)
+    float pitch_env2 = 0.0f; // Body pitch decay (musical fundamental)
+    float phase = 0.0f;
+    float click_phase = 0.0f;
+    float base_inc = 0.001f;
+    float decay_coeff = 0.999f;
+    float vel = 1.0f;
+    uint32_t rng = 12345;
+
+    inline void trigger(float velocity, int kit) {
+        vel = velocity;
+        env = vel;
+        pitch_env1 = vel;
+        pitch_env2 = vel;
+        phase = 0.0f;
+        click_phase = 0.0f;
+    }
+
+    inline void update_params(float p1, float p2, int kit) {
+        float p2_sq = p2 * p2;
+        float base_hz = 38.0f + p1 * 55.0f; // 38Hz to 93Hz
+        base_inc = base_hz * INV_FS;
+        float decay_sec = 0.06f + p2_sq * 1.6f; // 60ms to 1.66s
+        decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+    }
+
+    inline float process(int kit) {
+        if (env < 0.0005f) return 0.0f;
+
+        float k_out = 0.0f;
+
+        if (kit == 0) {
+            // ── 808 Analog Kick ──
+            // Smooth dual-pitch drop: fast click (120Hz) + body swell (40Hz)
+            float pitch_mod = (pitch_env1 * 140.0f + pitch_env2 * 35.0f) * INV_FS;
+            phase += base_inc + pitch_mod;
+            if (phase >= 1.0f) phase -= 1.0f;
+
+            float body = sinf(phase * TWO_PI) * env;
+            // Warm asymmetrical diode/tube saturation
+            k_out = asym_sat(body, 1.4f + vel * 0.4f);
+
+            pitch_env1 *= 0.975f; // Fast transient
+            pitch_env2 *= 0.996f; // Slower body decay
+        }
+        else if (kit == 1) {
+            // ── 909 Punchy Kick ──
+            // Violent transient knock (320Hz spike) + high-frequency click
+            float pitch_mod = (pitch_env1 * pitch_env1 * 340.0f + pitch_env2 * 50.0f) * INV_FS;
+            phase += base_inc + pitch_mod;
+            if (phase >= 1.0f) phase -= 1.0f;
+
+            float body = sinf(phase * TWO_PI);
+
+            // Beater click: fast impulse at 4.5kHz
+            click_phase += 4500.0f * INV_FS;
+            if (click_phase >= 1.0f) click_phase -= 1.0f;
+            float click = (click_phase > 0.5f ? 1.0f : -1.0f) * pitch_env1 * 0.4f;
+
+            k_out = soft_clip((body + click) * env * (1.8f + vel * 0.6f));
+
+            pitch_env1 *= 0.970f;
+            pitch_env2 *= 0.994f;
+        }
+        else {
+            // ── Realistic / Modern Acoustic Kick ──
+            float pitch_mod = (pitch_env1 * pitch_env1 * 220.0f) * INV_FS;
+            phase += base_inc + pitch_mod;
+            if (phase >= 1.0f) phase -= 1.0f;
+
+            float body = sinf(phase * TWO_PI);
+
+            click_phase += 3600.0f * INV_FS;
+            if (click_phase >= 1.0f) click_phase -= 1.0f;
+            float click = sinf(click_phase * TWO_PI) * pitch_env1 * 0.6f;
+
+            k_out = tanhf((body + click) * env * 2.2f);
+
+            pitch_env1 *= 0.965f;
+            pitch_env2 *= 0.990f;
+        }
+
+        env *= decay_coeff;
+        return k_out * 0.85f;
+    }
+
+    inline void reset() {
+        env = 0.0f;
+        pitch_env1 = 0.0f;
+        pitch_env2 = 0.0f;
+        phase = 0.0f;
+    }
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  2. SNARE SYNTHESIS ENGINE (808, 909, Realistic)
+// ═════════════════════════════════════════════════════════════════════════════
+struct SnareVoice {
+    float exciter_env = 0.0f;
+    float noise_env = 0.0f;
+    float phase1 = 0.0f;
+    float phase2 = 0.0f;
+    float inc1 = 0.003f;
+    float inc2 = 0.005f;
+    float noise_coeff = 0.998f;
+    float vel = 1.0f;
+    Resonator wire_filter;
+    uint32_t rng = 67890;
+    float pink_b0 = 0.0f, pink_b1 = 0.0f, pink_b2 = 0.0f;
+
+    inline void trigger(float velocity, int kit) {
+        vel = velocity;
+        exciter_env = vel;
+        noise_env = vel;
+        phase1 = 0.0f;
+        phase2 = 0.0f;
+    }
+
+    inline void update_params(float p1, float p2, int kit) {
+        float p2_sq = p2 * p2;
+        float f0 = 150.0f + p1 * 180.0f; // 150Hz to 330Hz
+        inc1 = f0 * INV_FS;
+        inc2 = f0 * 1.59f * INV_FS; // Membrane secondary mode
+
+        float decay_sec = 0.04f + p2_sq * 0.55f; // 40ms to 590ms
+        noise_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+
+        float wire_cutoff = 1800.0f + p1 * 2500.0f;
+        wire_filter.set(wire_cutoff, 2.2f, AUDIO_FS);
+    }
+
+    inline float process(int kit) {
+        if (noise_env < 0.0005f && exciter_env < 0.0005f) return 0.0f;
+
+        // Generate Paul Kellet pink noise for authentic wire sizzle
+        float white = rand_bipolar(rng);
+        pink_b0 = 0.99765f * pink_b0 + white * 0.0990460f;
+        pink_b1 = 0.96300f * pink_b1 + white * 0.2965164f;
+        pink_b2 = 0.57000f * pink_b2 + white * 1.0526913f;
+        float pink = (pink_b0 + pink_b1 + pink_b2 + white * 0.1848f) * 0.16f;
+
+        wire_filter.process(pink);
+
+        float s_out = 0.0f;
+
+        if (kit == 0) {
+            // ── 808 Snare ──
+            // Dual bridge-T tones (f1 & 1.83*f1) + highpass wire snap
+            phase1 += inc1; if (phase1 >= 1.0f) phase1 -= 1.0f;
+            phase2 += inc1 * 1.83f; if (phase2 >= 1.0f) phase2 -= 1.0f;
+
+            float tones = (sinf(phase1 * TWO_PI) + sinf(phase2 * TWO_PI) * 0.5f) * exciter_env;
+            float noise = wire_filter.hp * noise_env;
+            s_out = (tones * 0.9f + noise * 1.6f) * 0.8f;
+        }
+        else if (kit == 1) {
+            // ── 909 Snare ──
+            // Pitch-swept fundamental + punchy bandpass wire crack
+            float pitch_mod = exciter_env * 220.0f * INV_FS;
+            phase1 += inc1 + pitch_mod; if (phase1 >= 1.0f) phase1 -= 1.0f;
+
+            float tone = sinf(phase1 * TWO_PI) * exciter_env;
+            float noise = wire_filter.bp * noise_env;
+            s_out = (tone * 1.1f + noise * 1.4f) * 0.82f;
+        }
+        else {
+            // ── Realistic Membrane + Snappy Wires ──
+            float pitch_mod = exciter_env * 160.0f * INV_FS;
+            phase1 += inc1 + pitch_mod; if (phase1 >= 1.0f) phase1 -= 1.0f;
+            phase2 += inc2 + pitch_mod; if (phase2 >= 1.0f) phase2 -= 1.0f;
+
+            float membrane = (sinf(phase1 * TWO_PI) + sinf(phase2 * TWO_PI) * 0.7f) * 0.5f * exciter_env;
+            float noise = (wire_filter.hp * 0.7f + wire_filter.bp * 0.5f) * noise_env;
+            s_out = (membrane * 1.3f + noise * 1.7f) * 0.75f;
+        }
+
+        exciter_env *= 0.9968f;
+        noise_env *= noise_coeff;
+        return asym_sat(s_out, 1.2f);
+    }
+
+    inline void reset() {
+        exciter_env = 0.0f;
+        noise_env = 0.0f;
+        phase1 = phase2 = 0.0f;
+        pink_b0 = pink_b1 = pink_b2 = 0.0f;
+        wire_filter.reset();
+    }
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  3. HIHAT SYNTHESIS ENGINE (808 Magic Cluster & Waveguide Cymbal)
+// ═════════════════════════════════════════════════════════════════════════════
+struct HihatVoice {
+    float exciter_env = 0.0f;
+    float gate_env = 0.0f;
+    float choke_env = 1.0f;   // Smooth anti-click choke multiplier
+    float decay_coeff = 0.998f;
+    float gate_coeff = 0.999f;
+    float vel = 1.0f;
+
+    // 808 Schmitt-trigger magic cluster phases & increments
+    float sq_phase[6] = {0};
+    float sq_inc[6] = {0};
+    Resonator color_filter;
+    Resonator bandpass_filter;
+
+    // Waveguide comb delay lines
+    static constexpr int COMB_MAX = 64;
+    float hc[6][COMB_MAX] = {{0}};
+    int hc_ptr = 0;
+    const int hl[6] = {11, 17, 23, 31, 41, 47};
+
+    uint32_t rng = 13579;
+
+    inline void init() {
+        // Exact Roland TR-808 Schmitt-trigger frequencies
+        const float cluster_hz[6] = { 205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f };
+        for (int i = 0; i < 6; i++) {
+            sq_inc[i] = cluster_hz[i] * INV_FS;
+            sq_phase[i] = 0.0f;
+        }
+    }
+
+    inline void trigger(float velocity, int kit) {
+        vel = velocity;
+        exciter_env = vel;
+        gate_env = vel;
+        choke_env = 1.0f;
+    }
+
+    // Choke action (closed hihat cut off)
+    inline void choke() {
+        choke_env = 0.0f; // Rapidly ramped in audio loop to prevent pops
+    }
+
+    inline void update_params(float p1, float p2, int kit) {
+        float p2_sq = p2 * p2;
+        float decay_sec = 0.04f + p2_sq * 1.1f; // 40ms to 1.14s
+        decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+        gate_coeff = expf(-1.0f / (decay_sec * 2.8f * AUDIO_FS));
+
+        if (kit == 0) {
+            // 808: Highpass @ 7kHz + Cluster modulation
+            float hp_freq = 4000.0f + p1 * 5000.0f;
+            color_filter.set(hp_freq, 0.707f, AUDIO_FS);
+        } else if (kit == 1) {
+            // 909: Dual Bandpass (3.5kHz) + Highpass
+            float bp_freq = 2500.0f + p1 * 3500.0f;
+            bandpass_filter.set(bp_freq, 1.8f, AUDIO_FS);
+            color_filter.set(bp_freq * 1.5f, 0.707f, AUDIO_FS);
+        } else {
+            // Realistic Cymbal: Color controls highpass brightness
+            float hp_freq = 3000.0f + p1 * 7000.0f;
+            color_filter.set(hp_freq, 0.8f, AUDIO_FS);
+        }
+    }
+
+    inline float process(int kit) {
+        if (gate_env < 0.0005f) return 0.0f;
+
+        float h_out = 0.0f;
+
+        if (kit == 0 || kit == 1) {
+            // ── 808/909 Inharmonic Metal Cluster ──
+            float metal = 0.0f;
+            for (int i = 0; i < 6; i++) {
+                sq_phase[i] += sq_inc[i];
+                if (sq_phase[i] >= 1.0f) sq_phase[i] -= 1.0f;
+                metal += (sq_phase[i] > 0.5f) ? 1.0f : -1.0f;
+            }
+            metal *= 0.1666f; // Sum normalization
+
+            if (kit == 0) {
+                // 808: Diode clipping + Highpass
+                color_filter.process(metal);
+                h_out = color_filter.hp * exciter_env * 1.6f;
+            } else {
+                // 909: Bandpass + Highpass
+                bandpass_filter.process(metal);
+                color_filter.process(bandpass_filter.bp);
+                h_out = color_filter.hp * exciter_env * 1.6f;
+            }
+        }
+        else {
+            // ── Realistic Physical Waveguide Cymbal ──
+            float white = rand_bipolar(rng);
+            float exciter = white * exciter_env * vel;
+            if (exciter_env > 0.95f) exciter += 4.0f * vel; // Initial strike spike
+
+            float sum_comb = 0.0f;
+            const float fb = 0.86f;
+            for (int i = 0; i < 6; i++) {
+                float delayed = hc[i][(hc_ptr + COMB_MAX - hl[i]) & (COMB_MAX - 1)];
+                hc[i][hc_ptr] = exciter + delayed * fb;
+                sum_comb += delayed;
+            }
+            hc_ptr = (hc_ptr + 1) & (COMB_MAX - 1);
+
+            color_filter.process(sum_comb * 0.1666f);
+            h_out = color_filter.hp * 1.1f;
+        }
+
+        // Apply choke anti-click ramp
+        if (choke_env < 1.0f) {
+            exciter_env *= 0.985f; // Fast 2ms choke ramp
+            gate_env *= 0.985f;
+        } else {
+            exciter_env *= decay_coeff;
+            gate_env *= gate_coeff;
+        }
+
+        return h_out * 0.8f;
+    }
+
+    inline void reset() {
+        exciter_env = 0.0f;
+        gate_env = 0.0f;
+        choke_env = 1.0f;
+        for (int i = 0; i < 6; i++) {
+            for (int j = 0; j < COMB_MAX; j++) hc[i][j] = 0.0f;
+        }
+        color_filter.reset();
+        bandpass_filter.reset();
+    }
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  4. MODAL BELLS SYNTHESIS ENGINE (Kit 10)
+// ═════════════════════════════════════════════════════════════════════════════
+struct BellVoice {
+    Resonator bell1, bell2, bell3;
+    float env1 = 0.0f, env2 = 0.0f, env3 = 0.0f;
+    float decay1 = 0.999f, decay2 = 0.998f, decay3 = 0.997f;
+    uint32_t rng = 24680;
+
+    inline void trigger(int voice_idx, float vel) {
+        if (voice_idx == 0) env1 = vel;
+        else if (voice_idx == 1) env2 = vel;
+        else env3 = vel;
+    }
+
+    inline void update_params(float p1_k, float p2_k, float p1_s, float p2_s, float p1_h, float p2_h) {
+        float f1 = 60.0f + p1_k * 400.0f;
+        float f2 = 400.0f + p1_s * 2000.0f;
+        float f3 = 1000.0f + p1_h * 6000.0f;
+
+        bell1.set(f1, 120.0f + p2_k * 350.0f, AUDIO_FS);
+        bell2.set(f2, 90.0f  + p2_s * 280.0f, AUDIO_FS);
+        bell3.set(f3, 70.0f  + p2_h * 220.0f, AUDIO_FS);
+
+        decay1 = 0.999f + p2_k * 0.00095f;
+        decay2 = 0.998f + p2_s * 0.00195f;
+        decay3 = 0.997f + p2_h * 0.00295f;
+    }
+
+    inline float process() {
+        float white = rand_bipolar(rng);
+        float s1 = (env1 > 0.005f) ? (white * env1 * 0.25f) : 0.0f;
+        float s2 = (env2 > 0.005f) ? (white * env2 * 0.25f) : 0.0f;
+        float s3 = (env3 > 0.005f) ? (white * env3 * 0.25f) : 0.0f;
+
+        bell1.process(s1);
+        bell2.process(s2);
+        bell3.process(s3);
+
+        env1 *= 0.985f;
+        env2 *= 0.985f;
+        env3 *= 0.985f;
+
+        return (bell1.bp * 2.5f + bell2.bp * 2.0f + bell3.bp * 1.5f);
+    }
+
+    inline void reset() {
+        env1 = env2 = env3 = 0.0f;
+        bell1.reset(); bell2.reset(); bell3.reset();
+    }
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  5. FM PERCUSSION ENGINE (Kit 11) - True Phase Modulation + Feedback
+// ═════════════════════════════════════════════════════════════════════════════
+struct FMVoice {
+    float p1 = 0, m1 = 0, p2 = 0, m2 = 0, p3 = 0, m3 = 0;
+    float inc1 = 0, inc2 = 0, inc3 = 0;
+    float ratio1 = 2.0f, ratio2 = 2.4f, ratio3 = 3.7f;
+    float amt1 = 0, amt2 = 0, amt3 = 0;
+    float env1 = 0, env2 = 0, env3 = 0;
+    float fb1 = 0, fb2 = 0, fb3 = 0;
+
+    inline void trigger(int voice_idx, float vel) {
+        if (voice_idx == 0) { env1 = vel; p1 = 0; m1 = 0; fb1 = 0; }
+        else if (voice_idx == 1) { env2 = vel; p2 = 0; m2 = 0; fb2 = 0; }
+        else { env3 = vel; p3 = 0; m3 = 0; fb3 = 0; }
+    }
+
+    inline void update_params(float p1_k, float p2_k, float p1_s, float p2_s, float p1_h, float p2_h) {
+        inc1 = (40.0f + p1_k * 220.0f) * INV_FS;
+        inc2 = (200.0f + p1_s * 1000.0f) * INV_FS;
+        inc3 = (1000.0f + p1_h * 8000.0f) * INV_FS;
+
+        amt1 = p2_k * 3.5f;
+        amt2 = p2_s * 5.0f;
+        amt3 = p2_h * 8.0f;
+    }
+
+    inline float process() {
+        float out = 0.0f;
+
+        // Operator 1: Sub FM Kick (Self-modulating feedback operator)
+        if (env1 > 0.001f) {
+            m1 += inc1 * ratio1; if (m1 > 1.0f) m1 -= 1.0f;
+            float mod = sinf(m1 * TWO_PI + fb1 * 0.4f) * amt1 * env1;
+            fb1 = mod;
+            p1 += inc1; if (p1 > 1.0f) p1 -= 1.0f;
+            out += sinf((p1 + mod) * TWO_PI) * env1 * 1.1f;
+            env1 *= 0.999f;
+        }
+
+        // Operator 2: Resonant Wood/Snare FM
+        if (env2 > 0.001f) {
+            m2 += inc2 * ratio2; if (m2 > 1.0f) m2 -= 1.0f;
+            float mod = sinf(m2 * TWO_PI) * amt2 * env2;
+            p2 += inc2; if (p2 > 1.0f) p2 -= 1.0f;
+            out += sinf((p2 + mod) * TWO_PI) * env2 * 1.0f;
+            env2 *= 0.996f;
+        }
+
+        // Operator 3: Metallic Inharmonic Clang
+        if (env3 > 0.001f) {
+            m3 += inc3 * ratio3; if (m3 > 1.0f) m3 -= 1.0f;
+            float mod = sinf(m3 * TWO_PI + fb3 * 0.8f) * amt3 * env3;
+            fb3 = mod;
+            p3 += inc3; if (p3 > 1.0f) p3 -= 1.0f;
+            out += sinf((p3 + mod) * TWO_PI) * env3 * 0.9f;
+            env3 *= 0.991f;
+        }
+
+        return out;
+    }
+
+    inline void reset() {
+        env1 = env2 = env3 = 0.0f;
+        p1 = p2 = p3 = 0.0f;
+        m1 = m2 = m3 = 0.0f;
+        fb1 = fb2 = fb3 = 0.0f;
+    }
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  6. ANALOG TOMS ENGINE (Kit 12) - Bridged-T with Downward Pitch Sweep
+// ═════════════════════════════════════════════════════════════════════════════
+struct TomVoice {
+    Resonator tom_f1, tom_f2, tom_f3;
+    float env1 = 0, env2 = 0, env3 = 0;
+    float base_f1 = 60.0f, base_f2 = 100.0f, base_f3 = 150.0f;
+    float q1 = 15.0f, q2 = 15.0f, q3 = 15.0f;
+
+    inline void trigger(int voice_idx, float vel) {
+        if (voice_idx == 0) env1 = vel;
+        else if (voice_idx == 1) env2 = vel;
+        else env3 = vel;
+    }
+
+    inline void update_params(float p1_k, float p2_k, float p1_s, float p2_s, float p1_h, float p2_h) {
+        base_f1 = 55.0f + p1_k * 140.0f;
+        base_f2 = 90.0f + p1_s * 220.0f;
+        base_f3 = 140.0f + p1_h * 320.0f;
+
+        q1 = 12.0f + p2_k * 35.0f;
+        q2 = 12.0f + p2_s * 35.0f;
+        q3 = 12.0f + p2_h * 35.0f;
+    }
+
+    inline float process() {
+        // Dynamic pitch-bend on impact (808 tom pitch glide)
+        float cur_f1 = base_f1 * (1.0f + env1 * 0.8f);
+        float cur_f2 = base_f2 * (1.0f + env2 * 0.8f);
+        float cur_f3 = base_f3 * (1.0f + env3 * 0.8f);
+
+        tom_f1.set(cur_f1, q1, AUDIO_FS);
+        tom_f2.set(cur_f2, q2, AUDIO_FS);
+        tom_f3.set(cur_f3, q3, AUDIO_FS);
+
+        float s1 = (env1 > 0.01f) ? env1 : 0.0f;
+        float s2 = (env2 > 0.01f) ? env2 : 0.0f;
+        float s3 = (env3 > 0.01f) ? env3 : 0.0f;
+
+        tom_f1.process(s1);
+        tom_f2.process(s2);
+        tom_f3.process(s3);
+
+        env1 *= 0.94f;
+        env2 *= 0.94f;
+        env3 *= 0.94f;
+
+        return (tom_f1.bp * 3.8f + tom_f2.bp * 3.2f + tom_f3.bp * 2.8f);
+    }
+
+    inline void reset() {
+        env1 = env2 = env3 = 0.0f;
+        tom_f1.reset(); tom_f2.reset(); tom_f3.reset();
+    }
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  7. VIRTUAL ANALOG 303 BASSLINE ENGINE (Kit 13)
+// ═════════════════════════════════════════════════════════════════════════════
+struct BassVoice {
+    float phase = 0.0f;
+    float sub_phase = 0.0f;
+    float inc = 0.0f;
+    float target_inc = 0.0f;
+    bool  slide = false;
+    float env = 0.0f;
+    float filter_env = 0.0f;
+    float vel = 1.0f;
+    bool  accent = false;
+    Resonator filter;
+
+    inline void trigger(float pitch_hz, bool is_accent, bool is_slide, bool is_tie) {
+        target_inc = pitch_hz * INV_FS;
+        slide = is_slide;
+        accent = is_accent;
+        vel = is_accent ? 1.35f : 1.0f;
+
+        if (!is_tie) {
+            env = 1.0f;
+            filter_env = 1.0f;
+        }
+        if (!slide && !is_tie) {
+            inc = target_inc;
+        }
+    }
+
+    inline float process(float shape, float cutoff_norm, float env_amt, float res_norm, float decay_norm) {
+        // 60ms authentic portamento slide slew
+        if (slide) {
+            inc += (target_inc - inc) * 0.0012f;
+        } else {
+            inc = target_inc;
+        }
+
+        phase += inc;
+        if (phase > 1.0f) phase -= 1.0f;
+
+        // Anti-aliased PolyBLEP Saw & Square
+        float osc_saw = (phase * 2.0f - 1.0f) - poly_blep(phase, inc);
+        float osc_sq  = (phase < 0.5f ? 1.0f : -1.0f) + poly_blep(phase, inc) - poly_blep(fmodf(phase + 0.5f, 1.0f), inc);
+        float osc = osc_saw * (1.0f - shape) + osc_sq * shape;
+
+        // Sub-oscillator for low-end body
+        sub_phase += inc * 0.5f; if (sub_phase > 1.0f) sub_phase -= 1.0f;
+        osc += (sub_phase < 0.5f ? 0.25f : -0.25f) * (1.0f - shape * 0.5f);
+
+        float amp_env = env * (accent ? 1.4f : 1.0f);
+        float raw_audio = osc * amp_env * 0.75f;
+
+        // Diode-ladder emulation: Cutoff with envelope bite + resonance boost on accent
+        float cutoff = 35.0f + cutoff_norm * 5500.0f + (filter_env * env_amt * 8500.0f) * (accent ? 1.45f : 1.0f);
+        float res = 0.8f + res_norm * 28.0f;
+
+        filter.set(cutoff, res, AUDIO_FS);
+        // Non-linear saturation inside the filter loop
+        filter.process(asym_sat(raw_audio, 1.2f));
+
+        float out = filter.lp * 2.2f;
+
+        float decay_coeff = 0.995f + decay_norm * 0.0048f;
+        env *= decay_coeff;
+        filter_env *= decay_coeff;
+        if (accent && env < 0.01f) accent = false;
+
+        return out;
+    }
+
+    inline void reset() {
+        env = 0.0f;
+        filter_env = 0.0f;
+        phase = sub_phase = 0.0f;
+        filter.reset();
+    }
+};
