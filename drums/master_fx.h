@@ -186,9 +186,19 @@ struct MasterBusFX {
     }
 
     inline void update_reverb_params(float p1, float p2) {
-        rev_decay = 0.55f + p1 * 0.42f; // 0.55 to 0.97 decay
-        rev_mix   = p2 * 1.30f;
-        rev_damp  = 0.35f;
+        // Perceptual exponential decay curve tailored to 280ms Dattorro tank loop:
+        // p1 = 0.00 -> 0.00  (~0.15s ultra-tight room from diffusers alone)
+        // p1 = 0.25 -> 0.10  (~0.8s punchy drum booth)
+        // p1 = 0.50 -> 0.28  (~1.5s classic snare plate at noon)
+        // p1 = 0.75 -> 0.54  (~3.2s spacious hall)
+        // p1 = 1.00 -> 0.88  (~12s deep ambient plate, stable without runaway buildup)
+        rev_decay = p1 * (0.25f + 0.63f * p1);
+        
+        // Audio-taper mix response for fine control over subtle reverb levels
+        rev_mix   = p2 * (0.35f + 0.65f * p2) * 1.35f;
+
+        // Dynamic high-frequency damping: warmer at short decay, airier at long decay
+        rev_damp  = 0.45f - p1 * 0.20f;
     }
 
     inline void update_dj_params(float p1, float p2) {
