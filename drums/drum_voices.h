@@ -37,9 +37,9 @@ struct KickVoice {
         pitch_sweep_depth = 75.0f + p1 * p1 * 580.0f;
         click_level = 0.05f + p1 * p1 * 1.3f;
 
-        // ── Pot 2: Decay ──
-        float decay_sec = 0.05f + p2 * p2 * 2.35f; // 50ms thud to 2.40s deep boom
-        decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+        // ── Pot 2: Decay (T60: 55ms tight pocket thud to 2.0s sub boom) ──
+        float tau = 0.008f + p2 * p2 * 0.28f;
+        decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
 
         // ── Pot 3: Analog Drive / Saturation / Wavefold Grit ──
         drive_level = 1.0f + p3 * p3 * 5.0f; // 1.0x (clean) to 6.0x (heavy saturation)
@@ -149,9 +149,9 @@ struct SnareVoice {
         float wire_cutoff = 1200.0f + p1 * p1 * 5300.0f; // Dark wires (1.2kHz) to bright sizzle (6.5kHz)
         wire_filter.set(wire_cutoff, 2.0f + p1 * 0.6f, AUDIO_FS);
 
-        // ── Pot 2: Snappy Decay ──
-        float decay_sec = 0.035f + p2 * p2 * 0.85f; // 35ms tight snap to 885ms long sizzle
-        noise_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+        // ── Pot 2: Snappy Decay (T60: 30ms dry piccolo snap to 1.0s explosive splash) ──
+        float tau = 0.0045f + p2 * p2 * 0.14f;
+        noise_coeff = expf(-1.0f / (tau * AUDIO_FS));
 
         // ── Pot 3: Tone-to-Noise Character & Sizzle Wash ──
         // p3 = 0.0: Woody acoustic rim / shell tone dominates
@@ -272,10 +272,10 @@ struct HihatVoice {
             sq_inc[i] = cluster_hz[i] * cluster_mult * INV_FS;
         }
 
-        // ── Pot 2: Decay & Resonant Bloom Morph ──
-        float decay_sec = 0.025f + p2 * p2 * 1.35f; // 25ms tight tick to 1.37s open shimmer
-        decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
-        gate_coeff = expf(-1.0f / (decay_sec * 2.8f * AUDIO_FS));
+        // ── Pot 2: Decay & Resonant Bloom (T60: 17ms laser-tight tick to 1.1s open shimmer) ──
+        float tau = 0.0025f + p2 * p2 * 0.16f;
+        decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
+        gate_coeff = expf(-1.0f / (tau * 1.5f * AUDIO_FS));
 
         // ── Pot 3: Noise Sizzle Mix & Resonance ──
         sizzle_noise_mix = p3 * 0.85f; // 0.0 (pure vintage cluster) to 0.85 (modern noise sizzle)
@@ -392,13 +392,17 @@ struct BellVoice {
         float f2 = 400.0f + p1_s * 2000.0f;
         float f3 = 1000.0f + p1_h * 6000.0f;
 
-        bell1.set(f1, 60.0f + p3_k * 400.0f, AUDIO_FS);
-        bell2.set(f2, 50.0f + p3_s * 350.0f, AUDIO_FS);
-        bell3.set(f3, 40.0f + p3_h * 300.0f, AUDIO_FS);
+        bell1.set(f1, 40.0f + p3_k * 250.0f, AUDIO_FS);
+        bell2.set(f2, 35.0f + p3_s * 220.0f, AUDIO_FS);
+        bell3.set(f3, 30.0f + p3_h * 200.0f, AUDIO_FS);
 
-        decay1 = 0.999f + p2_k * 0.00095f;
-        decay2 = 0.998f + p2_s * 0.00195f;
-        decay3 = 0.997f + p2_h * 0.00295f;
+        // Perceptual decay: 80ms short chime to 2.5s singing bowl
+        float t1 = 0.012f + p2_k * p2_k * 0.35f;
+        float t2 = 0.010f + p2_s * p2_s * 0.30f;
+        float t3 = 0.008f + p2_h * p2_h * 0.25f;
+        decay1 = expf(-1.0f / (t1 * AUDIO_FS));
+        decay2 = expf(-1.0f / (t2 * AUDIO_FS));
+        decay3 = expf(-1.0f / (t3 * AUDIO_FS));
     }
 
     inline float process() {
@@ -434,6 +438,7 @@ struct FMVoice {
     float amt1 = 0, amt2 = 0, amt3 = 0;
     float env1 = 0, env2 = 0, env3 = 0;
     float fb1 = 0, fb2 = 0, fb3 = 0;
+    float dec1 = 0.999f, dec2 = 0.996f, dec3 = 0.991f;
 
     inline void trigger(int voice_idx, float vel) {
         if (voice_idx == 0) { env1 = vel; p1 = 0; m1 = 0; fb1 = 0; }
@@ -446,13 +451,21 @@ struct FMVoice {
         inc2 = (200.0f + p1_s * 1000.0f) * INV_FS;
         inc3 = (1000.0f + p1_h * 8000.0f) * INV_FS;
 
-        amt1 = p2_k * 3.5f;
-        amt2 = p2_s * 5.0f;
-        amt3 = p2_h * 8.0f;
+        // Pot 2: Decay (tau from 12ms punch to 1.5s ringing chime)
+        float t1 = 0.012f + p2_k * p2_k * 0.24f;
+        float t2 = 0.008f + p2_s * p2_s * 0.16f;
+        float t3 = 0.004f + p2_h * p2_h * 0.18f;
+        dec1 = expf(-1.0f / (t1 * AUDIO_FS));
+        dec2 = expf(-1.0f / (t2 * AUDIO_FS));
+        dec3 = expf(-1.0f / (t3 * AUDIO_FS));
 
-        ratio1 = 1.0f + p3_k * 4.0f;
-        ratio2 = 1.5f + p3_s * 5.0f;
-        ratio3 = 2.0f + p3_h * 6.0f;
+        amt1 = 0.3f + p3_k * 4.5f;
+        amt2 = 0.4f + p3_s * 6.0f;
+        amt3 = 0.5f + p3_h * 8.5f;
+
+        ratio1 = 1.0f + (int)(p3_k * 4.0f);
+        ratio2 = 1.5f + p3_s * 4.0f;
+        ratio3 = 2.0f + p3_h * 5.5f;
     }
 
     inline float process() {
@@ -465,7 +478,7 @@ struct FMVoice {
             fb1 = mod;
             p1 += inc1; if (p1 > 1.0f) p1 -= 1.0f;
             out += sinf((p1 + mod) * TWO_PI) * env1 * 1.1f;
-            env1 *= 0.999f;
+            env1 *= dec1;
         }
 
         // Operator 2: Resonant Wood/Snare FM
@@ -474,7 +487,7 @@ struct FMVoice {
             float mod = sinf(m2 * TWO_PI) * amt2 * env2;
             p2 += inc2; if (p2 > 1.0f) p2 -= 1.0f;
             out += sinf((p2 + mod) * TWO_PI) * env2 * 1.0f;
-            env2 *= 0.996f;
+            env2 *= dec2;
         }
 
         // Operator 3: Metallic Inharmonic Clang
@@ -484,7 +497,7 @@ struct FMVoice {
             fb3 = mod;
             p3 += inc3; if (p3 > 1.0f) p3 -= 1.0f;
             out += sinf((p3 + mod) * TWO_PI) * env3 * 0.9f;
-            env3 *= 0.991f;
+            env3 *= dec3;
         }
 
         return out;
@@ -507,6 +520,7 @@ struct TomVoice {
     float base_f1 = 60.0f, base_f2 = 100.0f, base_f3 = 150.0f;
     float q1 = 15.0f, q2 = 15.0f, q3 = 15.0f;
     float glide1 = 0.8f, glide2 = 0.8f, glide3 = 0.8f;
+    float tom_dec1 = 0.94f, tom_dec2 = 0.94f, tom_dec3 = 0.94f;
 
     inline void trigger(int voice_idx, float vel) {
         if (voice_idx == 0) env1 = vel;
@@ -519,9 +533,14 @@ struct TomVoice {
         base_f2 = 90.0f + p1_s * 220.0f;
         base_f3 = 140.0f + p1_h * 320.0f;
 
-        q1 = 12.0f + p2_k * 35.0f;
-        q2 = 12.0f + p2_s * 35.0f;
-        q3 = 12.0f + p2_h * 35.0f;
+        // Pot 2: Decay & Resonator Ring (tight dry thump to singing 808 tom)
+        q1 = 6.0f + p2_k * p2_k * 75.0f;
+        q2 = 6.0f + p2_s * p2_s * 75.0f;
+        q3 = 6.0f + p2_h * p2_h * 75.0f;
+
+        tom_dec1 = 0.88f + p2_k * 0.115f;
+        tom_dec2 = 0.88f + p2_s * 0.115f;
+        tom_dec3 = 0.88f + p2_h * 0.115f;
 
         glide1 = 0.2f + p3_k * 1.8f;
         glide2 = 0.2f + p3_s * 1.8f;
@@ -546,12 +565,13 @@ struct TomVoice {
         tom_f2.process(s2);
         tom_f3.process(s3);
 
-        env1 *= 0.94f;
-        env2 *= 0.94f;
-        env3 *= 0.94f;
+        env1 *= tom_dec1;
+        env2 *= tom_dec2;
+        env3 *= tom_dec3;
 
         return (tom_f1.bp * 3.8f + tom_f2.bp * 3.2f + tom_f3.bp * 2.8f);
     }
+
 
     inline void reset() {
         env1 = env2 = env3 = 0.0f;
@@ -689,28 +709,28 @@ struct IndustrialVoice {
     }
 
     inline void update_params(float p1_k, float p2_k, float p3_k, float p1_s, float p2_s, float p3_s, float p1_h, float p2_h, float p3_h) {
-        // Kick: P1 = Base pitch & sweep depth; P2 = Decay; P3 = Wavefold drive
+        // Kick: P1 = Base pitch & sweep depth; P2 = Decay (70ms to 1.8s); P3 = Wavefold drive
         float k_hz = 35.0f + p1_k * 65.0f;
         k_base_inc = k_hz * INV_FS;
-        float k_dec_sec = 0.06f + p2_k * p2_k * 1.5f;
+        float k_dec_sec = 0.010f + p2_k * p2_k * 0.26f;
         k_decay = expf(-1.0f / (k_dec_sec * AUDIO_FS));
         k_fold = 1.0f + p3_k * 7.0f; // 1.0 to 8.0 fold intensity
 
-        // Snare: P1 = Inharmonic ratio/tune; P2 = Decay; P3 = Fold & Sizzle
+        // Snare: P1 = Inharmonic ratio/tune; P2 = Decay (40ms to 850ms); P3 = Fold & Sizzle
         float s_f0 = 120.0f + p1_s * 250.0f;
         s_inc1 = s_f0 * INV_FS;
         s_inc2 = s_f0 * (1.618f + p1_s * 1.5f) * INV_FS; // Golden ratio inharmonic spread
-        float s_dec_sec = 0.05f + p2_s * p2_s * 0.7f;
+        float s_dec_sec = 0.006f + p2_s * p2_s * 0.12f;
         s_decay = expf(-1.0f / (s_dec_sec * AUDIO_FS));
         s_fold = 1.0f + p3_s * 6.0f;
         s_metal_filter.set(1500.0f + p1_s * 3000.0f, 2.0f + p3_s * 4.0f, AUDIO_FS);
 
-        // Clang: P1 = Frequency cluster; P2 = Decay; P3 = Fold & Resonance
+        // Clang: P1 = Frequency cluster; P2 = Decay (20ms to 1.1s); P3 = Fold & Resonance
         float h_f0 = 400.0f + p1_h * 1200.0f;
         h_inc[0] = h_f0 * INV_FS;
         h_inc[1] = h_f0 * 1.414f * INV_FS;
         h_inc[2] = h_f0 * 2.732f * INV_FS;
-        float h_dec_sec = 0.04f + p2_h * p2_h * 0.9f;
+        float h_dec_sec = 0.003f + p2_h * p2_h * 0.16f;
         h_decay = expf(-1.0f / (h_dec_sec * AUDIO_FS));
         h_fold = 1.0f + p3_h * 7.0f;
         h_bandpass.set(3000.0f + p1_h * 5000.0f, 1.5f + p3_h * 3.5f, AUDIO_FS);

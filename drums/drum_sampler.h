@@ -150,9 +150,17 @@ struct DrumSampler {
         const int16_t* tbl; int len;
         get_sample_info(kit, VOICE_KICK, tbl, len);
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
-        float decay_sec = 0.05f + p2 * p2 * 2.2f; // 50ms to 2.25s
         kick_drive = 1.0f + p3 * p3 * 4.5f; // Analog tape drive & saturation
-        float decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+
+        // Pot 2: Dynamic sample decay/gate (25ms click to full natural sample tail)
+        float decay_coeff;
+        if (p2 >= 0.88f) {
+            decay_coeff = 1.0f; // Full natural recorded tail
+        } else {
+            float norm = p2 / 0.88f;
+            float tau = 0.005f + norm * norm * 0.12f;
+            decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
+        }
         kick.trigger(tbl, len, vel, pitch_inc, decay_coeff);
     }
 
@@ -160,9 +168,17 @@ struct DrumSampler {
         const int16_t* tbl; int len;
         get_sample_info(kit, VOICE_SNARE, tbl, len);
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
-        float decay_sec = 0.04f + p2 * p2 * 1.2f;
         snare_drive = 1.0f + p3 * p3 * 2.5f;
-        float decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+
+        // Pot 2: Dynamic sample decay/gate (15ms crack to full wire rattle)
+        float decay_coeff;
+        if (p2 >= 0.88f) {
+            decay_coeff = 1.0f;
+        } else {
+            float norm = p2 / 0.88f;
+            float tau = 0.0035f + norm * norm * 0.09f;
+            decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
+        }
         snare.trigger(tbl, len, vel, pitch_inc, decay_coeff);
     }
 
@@ -170,9 +186,18 @@ struct DrumSampler {
         const int16_t* tbl; int len;
         get_sample_info(kit, VOICE_HIHAT, tbl, len);
         float pitch_inc = powf(2.0f, (p1 - 0.5f) * 2.0f) * BASE_RATIO;
-        float decay_sec = (is_closed ? 0.04f : 0.10f) + p2 * p2 * (is_closed ? 0.40f : 1.3f);
         hihat_drive = 1.0f + p3 * 2.0f;
-        float decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
+
+        // Pot 2: Dynamic sample decay/gate (12ms tick to full open sizzle)
+        float decay_coeff;
+        if (p2 >= 0.88f && !is_closed) {
+            decay_coeff = 1.0f;
+        } else {
+            float norm = p2 / 0.88f;
+            if (norm > 1.0f) norm = 1.0f;
+            float tau = (is_closed ? 0.002f : 0.005f) + norm * norm * (is_closed ? 0.025f : 0.12f);
+            decay_coeff = expf(-1.0f / (tau * AUDIO_FS));
+        }
 
         // Closed hihat chokes any ringing open hihat cleanly
         if (is_closed && hihat.env > 0.05f) {
