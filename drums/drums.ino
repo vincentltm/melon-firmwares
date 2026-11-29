@@ -159,8 +159,6 @@ void on_pwm_wrap() {
             adc_select_input(0); adc_read(); global_a0_val = adc_read();
         } else if (adc_cycle == 200) {
             adc_select_input(1); adc_read(); global_a1_val = adc_read();
-        } else if (adc_cycle == 300) {
-            adc_select_input(2); adc_read(); global_a2_val = adc_read();
             adc_cycle = 0;
         }
     }
@@ -332,12 +330,11 @@ void setup1() {
     irq_set_exclusive_handler(PWM_IRQ_WRAP, on_pwm_wrap);
     irq_set_enabled(PWM_IRQ_WRAP, true);
 
-    // Initialize ADC hardware exclusively on Core 1
+    // Initialize ADC hardware exclusively on Core 1 (Pots A0 and A1)
     adc_init();
-    adc_gpio_init(26); // A0
-    adc_gpio_init(27); // A1
-    adc_gpio_init(28); // A2
-    adc_select_input(2);
+    adc_gpio_init(26); // A0 (Pot 1)
+    adc_gpio_init(27); // A1 (Pot 2)
+    adc_select_input(0);
 
     // Initialize DSP Modules
     hihat_synth.init();
@@ -461,9 +458,18 @@ void isr_gpio0() {
 
 void isr_gpio28() {
     if (current_kit == 15) return;
-    if (is_grids_mode) grids.step = 15; // Reset step
-    else if (current_kit == 14) return; // 1V/Oct CV mode
-    else trigger_hihat_voice(0.85f + (rand() % 150) / 1000.0f);
+    if (is_grids_mode) {
+        grids.step = 15; // Reset step
+        return;
+    }
+    if (current_kit == 14) return; // 1V/Oct CV mode
+
+    static uint32_t last_trig_time = 0;
+    uint32_t now = millis();
+    if (now - last_trig_time < 15) return; // 15ms lockout prevents double-triggering
+    last_trig_time = now;
+
+    trigger_hihat_voice(0.85f + (rand() % 150) / 1000.0f);
 }
 
 // ── Potentiometer Pickup Logic ──
@@ -582,16 +588,20 @@ void updateSynthesisParams() {
         if (currentPage == 6 && !ledTrigOn) updatePageLED();
     }
 
-    // Interrupt guard for CV input (Pin 28)
-    static bool cv_mode_active = false;
-    bool should_be_cv = (current_kit == 14 && !is_grids_mode) || (current_kit == 15);
-    if (should_be_cv != cv_mode_active) {
-        if (should_be_cv) {
+    // Dynamic Pin 28 mode management (Digital Trigger vs Analog CV/Audio)
+    static int last_cv_kit = -999;
+    bool needs_analog = (current_kit == 14 && !is_grids_mode) || (current_kit == 15);
+    bool was_analog = (last_cv_kit == 14 && !is_grids_mode) || (last_cv_kit == 15);
+    if (last_cv_kit == -999 || needs_analog != was_analog) {
+        if (needs_analog) {
             detachInterrupt(digitalPinToInterrupt(PIN_CV_A2));
+            adc_gpio_init(PIN_CV_A2);
+            adc_select_input(2);
         } else {
-            attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, RISING);
+            pinMode(PIN_CV_A2, INPUT);
+            attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, CHANGE);
         }
-        cv_mode_active = should_be_cv;
+        last_cv_kit = current_kit;
     }
 }
 
@@ -609,7 +619,7 @@ void setup() {
 
     attachInterrupt(digitalPinToInterrupt(PIN_TRIG_IN1), isr_gpio7, RISING);
     attachInterrupt(digitalPinToInterrupt(PIN_TRIG_IN2), isr_gpio0, RISING);
-    attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, RISING);
+    attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, CHANGE);
 
     // Load parameters from EEPROM
     EEPROM.begin(256);

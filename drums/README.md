@@ -14,6 +14,9 @@ A state-of-the-art 16-kit, 3-voice drum machine and generative groove engine for
 | **Button** | Navigation: Short (< 350ms) = Next page, Medium (350–1000ms) = Prev page, Long (> 1s) = Toggle Grids Mode |
 | **OUT** | 10-bit PWM Audio Output @ 44.1 kHz (244 kHz carrier) |
 
+> [!NOTE]
+> **POT3 & CV Jack**: On the Melon hardware, POT3 is passively summed with the CV input into an inverting op-amp stage. When using the CV jack as Trigger 3 (Hihat), keep **POT3 turned fully counter-clockwise (CCW)** for clean, maximum-sensitivity trigger detection.
+
 ## Navigation and Interface
 The UI consists of 8 pages, navigated via push button with WS2812B RGB LED color indication:
 
