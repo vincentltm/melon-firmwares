@@ -15,6 +15,9 @@ struct KickVoice {
     float base_inc = 0.001f;
     float decay_coeff = 0.999f;
     float vel = 1.0f;
+    float pitch_sweep_depth = 140.0f; // Macro morph from p1 (gentle drop -> punchy sweep -> laser plunge)
+    float click_level = 0.3f;         // Macro morph from p1 (soft beater -> hard crack)
+    float drive_level = 1.2f;         // Macro morph from p2 (clean -> warm tape -> roaring saturation)
     uint32_t rng = 12345;
 
     inline void trigger(float velocity, int kit) {
@@ -27,10 +30,24 @@ struct KickVoice {
     }
 
     inline void update_params(float p1, float p2, int kit) {
-        float p2_sq = p2 * p2;
-        float base_hz = 38.0f + p1 * 55.0f; // 38Hz to 93Hz
+        // ── Pot 1: Base Pitch & Punch Morph ──
+        float base_hz = 36.0f + p1 * 58.0f; // 36Hz (sub) to 94Hz (punch)
         base_inc = base_hz * INV_FS;
-        float decay_sec = 0.06f + p2_sq * 1.6f; // 60ms to 1.66s
+        // Non-linear pitch sweep: low p1 = 80Hz soft drop; high p1 = 650Hz explosive snap
+        pitch_sweep_depth = 75.0f + p1 * p1 * 580.0f;
+        click_level = 0.05f + p1 * p1 * 1.3f;
+
+        // ── Pot 2: Decay & Analog Weight / Saturation Morph ──
+        float decay_sec;
+        if (p2 <= 0.5f) {
+            float t = p2 * 2.0f;
+            decay_sec = 0.05f + t * t * 1.45f; // 50ms thud to 1.50s deep boom at 12 o'clock
+            drive_level = 1.2f + t * 0.2f;     // Clean, musical analog warmth
+        } else {
+            float dirt = (p2 - 0.5f) * 2.0f;
+            decay_sec = 1.50f + dirt * 0.9f;   // Deep sustained sub tail (up to 2.4s)
+            drive_level = 1.4f + dirt * dirt * 4.2f; // Smoothly saturates into rich overdriven harmonics
+        }
         decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
     }
 
@@ -41,40 +58,38 @@ struct KickVoice {
 
         if (kit == 0) {
             // ── 808 Analog Kick ──
-            // Smooth dual-pitch drop: fast click (120Hz) + body swell (40Hz)
-            float pitch_mod = (pitch_env1 * 140.0f + pitch_env2 * 35.0f) * INV_FS;
+            float pitch_mod = (pitch_env1 * pitch_sweep_depth + pitch_env2 * 35.0f) * INV_FS;
             phase += base_inc + pitch_mod;
             if (phase >= 1.0f) phase -= 1.0f;
 
             float body = sinf(phase * TWO_PI) * env;
-            // Warm asymmetrical diode/tube saturation
-            k_out = asym_sat(body, 1.4f + vel * 0.4f);
+            // Warm asymmetrical diode/tube saturation with dynamic drive
+            k_out = asym_sat(body, (drive_level + vel * 0.4f));
 
-            pitch_env1 *= 0.975f; // Fast transient
-            pitch_env2 *= 0.996f; // Slower body decay
+            pitch_env1 *= 0.975f;
+            pitch_env2 *= 0.996f;
         }
         else if (kit == 1) {
             // ── 909 Punchy Kick ──
-            // Violent transient knock (320Hz spike) + high-frequency click
-            float pitch_mod = (pitch_env1 * pitch_env1 * 340.0f + pitch_env2 * 50.0f) * INV_FS;
+            float pitch_mod = (pitch_env1 * pitch_env1 * pitch_sweep_depth * 1.2f + pitch_env2 * 50.0f) * INV_FS;
             phase += base_inc + pitch_mod;
             if (phase >= 1.0f) phase -= 1.0f;
 
             float body = sinf(phase * TWO_PI);
 
-            // Beater click: fast impulse at 4.5kHz
+            // Beater click: fast impulse at 4.5kHz scaled by click_level
             click_phase += 4500.0f * INV_FS;
             if (click_phase >= 1.0f) click_phase -= 1.0f;
-            float click = (click_phase > 0.5f ? 1.0f : -1.0f) * pitch_env1 * 0.4f;
+            float click = (click_phase > 0.5f ? 1.0f : -1.0f) * pitch_env1 * click_level;
 
-            k_out = soft_clip((body + click) * env * (1.8f + vel * 0.6f));
+            k_out = soft_clip((body + click) * env * (drive_level + vel * 0.6f));
 
             pitch_env1 *= 0.970f;
             pitch_env2 *= 0.994f;
         }
         else {
             // ── Realistic / Modern Acoustic Kick ──
-            float pitch_mod = (pitch_env1 * pitch_env1 * 220.0f) * INV_FS;
+            float pitch_mod = (pitch_env1 * pitch_env1 * pitch_sweep_depth * 0.85f) * INV_FS;
             phase += base_inc + pitch_mod;
             if (phase >= 1.0f) phase -= 1.0f;
 
@@ -82,9 +97,9 @@ struct KickVoice {
 
             click_phase += 3600.0f * INV_FS;
             if (click_phase >= 1.0f) click_phase -= 1.0f;
-            float click = sinf(click_phase * TWO_PI) * pitch_env1 * 0.6f;
+            float click = sinf(click_phase * TWO_PI) * pitch_env1 * click_level;
 
-            k_out = tanhf((body + click) * env * 2.2f);
+            k_out = tanhf((body + click) * env * drive_level);
 
             pitch_env1 *= 0.965f;
             pitch_env2 *= 0.990f;
@@ -114,6 +129,10 @@ struct SnareVoice {
     float inc2 = 0.005f;
     float noise_coeff = 0.998f;
     float vel = 1.0f;
+    float tone_weight = 1.0f;      // Macro morph from p2 (woody rim -> balanced -> noise wash)
+    float noise_weight = 1.2f;     // Macro morph from p2
+    float wire_sat = 1.2f;         // Macro morph from p2
+    float membrane_ratio = 1.59f;  // Macro morph from p1 (loose resonant -> tight piccolo)
     Resonator wire_filter;
     uint32_t rng = 67890;
     float pink_b0 = 0.0f, pink_b1 = 0.0f, pink_b2 = 0.0f;
@@ -127,16 +146,37 @@ struct SnareVoice {
     }
 
     inline void update_params(float p1, float p2, int kit) {
-        float p2_sq = p2 * p2;
-        float f0 = 150.0f + p1 * 180.0f; // 150Hz to 330Hz
+        // ── Pot 1: Tune, Shell Tension, and Wire Brightness Morph ──
+        float f0 = 135.0f + p1 * 210.0f; // 135Hz (deep loose snare) to 345Hz (piccolo crack)
         inc1 = f0 * INV_FS;
-        inc2 = f0 * 1.59f * INV_FS; // Membrane secondary mode
+        membrane_ratio = 1.45f + p1 * 0.42f; // Loose coupling (1.45x) to tight ring (1.87x)
+        inc2 = f0 * membrane_ratio * INV_FS;
 
-        float decay_sec = 0.04f + p2_sq * 0.55f; // 40ms to 590ms
+        float wire_cutoff = 1200.0f + p1 * p1 * 5300.0f; // Dark wires (1.2kHz) to bright sizzle (6.5kHz)
+        wire_filter.set(wire_cutoff, 2.0f + p1 * 0.6f, AUDIO_FS);
+
+        // ── Pot 2: Snappy Decay & Tone-to-Noise Character Morph ──
+        float decay_sec = 0.035f + p2 * p2 * 0.85f; // 35ms tight snap to 885ms long sizzle
         noise_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
 
-        float wire_cutoff = 1800.0f + p1 * 2500.0f;
-        wire_filter.set(wire_cutoff, 2.2f, AUDIO_FS);
+        if (p2 < 0.40f) {
+            // Woody Rim / Electro Shell: Body tone dominates, subtle wire crack
+            float t = p2 / 0.40f;
+            tone_weight = 1.7f - t * 0.6f;  // 1.7 -> 1.1
+            noise_weight = 0.35f + t * 0.8f; // 0.35 -> 1.15
+            wire_sat = 1.1f;
+        } else if (p2 < 0.70f) {
+            // Balanced Studio Snare: 50/50 body punch and snappy wire rattle
+            tone_weight = 1.0f;
+            noise_weight = 1.35f;
+            wire_sat = 1.25f;
+        } else {
+            // Gated Trash / Industrial Noise Wash: Snare wires explode with sizzling wash
+            float t = (p2 - 0.70f) / 0.30f;
+            tone_weight = 1.0f - t * 0.55f;  // 1.0 -> 0.45
+            noise_weight = 1.35f + t * 1.35f; // 1.35 -> 2.70
+            wire_sat = 1.25f + t * 1.5f;
+        }
     }
 
     inline float process(int kit) {
@@ -155,23 +195,21 @@ struct SnareVoice {
 
         if (kit == 0) {
             // ── 808 Snare ──
-            // Dual bridge-T tones (f1 & 1.83*f1) + highpass wire snap
             phase1 += inc1; if (phase1 >= 1.0f) phase1 -= 1.0f;
-            phase2 += inc1 * 1.83f; if (phase2 >= 1.0f) phase2 -= 1.0f;
+            phase2 += inc1 * membrane_ratio; if (phase2 >= 1.0f) phase2 -= 1.0f;
 
             float tones = (sinf(phase1 * TWO_PI) + sinf(phase2 * TWO_PI) * 0.5f) * exciter_env;
             float noise = wire_filter.hp * noise_env;
-            s_out = (tones * 0.9f + noise * 1.6f) * 0.8f;
+            s_out = (tones * tone_weight + noise * noise_weight) * 0.8f;
         }
         else if (kit == 1) {
             // ── 909 Snare ──
-            // Pitch-swept fundamental + punchy bandpass wire crack
             float pitch_mod = exciter_env * 220.0f * INV_FS;
             phase1 += inc1 + pitch_mod; if (phase1 >= 1.0f) phase1 -= 1.0f;
 
             float tone = sinf(phase1 * TWO_PI) * exciter_env;
             float noise = wire_filter.bp * noise_env;
-            s_out = (tone * 1.1f + noise * 1.4f) * 0.82f;
+            s_out = (tone * tone_weight * 1.2f + noise * noise_weight * 1.1f) * 0.82f;
         }
         else {
             // ── Realistic Membrane + Snappy Wires ──
@@ -181,12 +219,12 @@ struct SnareVoice {
 
             float membrane = (sinf(phase1 * TWO_PI) + sinf(phase2 * TWO_PI) * 0.7f) * 0.5f * exciter_env;
             float noise = (wire_filter.hp * 0.7f + wire_filter.bp * 0.5f) * noise_env;
-            s_out = (membrane * 1.3f + noise * 1.7f) * 0.75f;
+            s_out = (membrane * tone_weight * 1.3f + noise * noise_weight * 1.3f) * 0.75f;
         }
 
         exciter_env *= 0.9968f;
         noise_env *= noise_coeff;
-        return asym_sat(s_out, 1.2f);
+        return asym_sat(s_out, wire_sat);
     }
 
     inline void reset() {
@@ -212,6 +250,8 @@ struct HihatVoice {
     // 808 Schmitt-trigger magic cluster phases & increments
     float sq_phase[6] = {0};
     float sq_inc[6] = {0};
+    const float cluster_hz[6] = { 205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f };
+    float sizzle_noise_mix = 0.0f; // Macro morph from p1 (vintage metal -> modern sizzle)
     Resonator color_filter;
     Resonator bandpass_filter;
 
@@ -224,8 +264,6 @@ struct HihatVoice {
     uint32_t rng = 13579;
 
     inline void init() {
-        // Exact Roland TR-808 Schmitt-trigger frequencies
-        const float cluster_hz[6] = { 205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f };
         for (int i = 0; i < 6; i++) {
             sq_inc[i] = cluster_hz[i] * INV_FS;
             sq_phase[i] = 0.0f;
@@ -245,24 +283,39 @@ struct HihatVoice {
     }
 
     inline void update_params(float p1, float p2, int kit) {
-        float p2_sq = p2 * p2;
-        float decay_sec = 0.04f + p2_sq * 1.1f; // 40ms to 1.14s
+        // ── Pot 1: Cluster Tuning, Tone & Modern Sizzle Morph ──
+        float cluster_mult = 0.65f + p1 * 0.95f; // 0.65x (deep dark clang) to 1.60x (tight high sizzle)
+        for (int i = 0; i < 6; i++) {
+            sq_inc[i] = cluster_hz[i] * cluster_mult * INV_FS;
+        }
+
+        // High p1 blends in crisp modern noise sizzle
+        if (p1 > 0.50f) {
+            sizzle_noise_mix = (p1 - 0.50f) * 1.6f; // 0.0 to 0.8
+        } else {
+            sizzle_noise_mix = 0.0f;
+        }
+
+        // ── Pot 2: Decay & Resonant Bloom Morph ──
+        float decay_sec = 0.025f + p2 * p2 * 1.35f; // 25ms tight tick to 1.37s open shimmer
         decay_coeff = expf(-1.0f / (decay_sec * AUDIO_FS));
         gate_coeff = expf(-1.0f / (decay_sec * 2.8f * AUDIO_FS));
 
+        float res_q = 0.707f + p2 * 0.65f; // Sharper resonance on open hats for metallic bloom
+
         if (kit == 0) {
-            // 808: Highpass @ 7kHz + Cluster modulation
-            float hp_freq = 4000.0f + p1 * 5000.0f;
-            color_filter.set(hp_freq, 0.707f, AUDIO_FS);
+            // 808: Highpass from 3.5kHz to 10kHz
+            float hp_freq = 3500.0f + p1 * p1 * 6500.0f;
+            color_filter.set(hp_freq, res_q, AUDIO_FS);
         } else if (kit == 1) {
-            // 909: Dual Bandpass (3.5kHz) + Highpass
-            float bp_freq = 2500.0f + p1 * 3500.0f;
-            bandpass_filter.set(bp_freq, 1.8f, AUDIO_FS);
-            color_filter.set(bp_freq * 1.5f, 0.707f, AUDIO_FS);
+            // 909: Dual Bandpass + Highpass
+            float bp_freq = 2400.0f + p1 * 4000.0f;
+            bandpass_filter.set(bp_freq, 1.6f + p2 * 0.6f, AUDIO_FS);
+            color_filter.set(bp_freq * 1.45f, res_q, AUDIO_FS);
         } else {
-            // Realistic Cymbal: Color controls highpass brightness
-            float hp_freq = 3000.0f + p1 * 7000.0f;
-            color_filter.set(hp_freq, 0.8f, AUDIO_FS);
+            // Realistic Cymbal: Color controls highpass brightness & waveguide shimmer
+            float hp_freq = 2800.0f + p1 * p1 * 7500.0f;
+            color_filter.set(hp_freq, res_q, AUDIO_FS);
         }
     }
 
@@ -280,6 +333,12 @@ struct HihatVoice {
                 metal += (sq_phase[i] > 0.5f) ? 1.0f : -1.0f;
             }
             metal *= 0.1666f; // Sum normalization
+
+            // Sizzle blend: add high-frequency noise for modern hat shimmer
+            if (sizzle_noise_mix > 0.01f) {
+                float white = rand_bipolar(rng);
+                metal = metal * (1.0f - sizzle_noise_mix * 0.35f) + white * sizzle_noise_mix * 0.45f;
+            }
 
             if (kit == 0) {
                 // 808: Diode clipping + Highpass

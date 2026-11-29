@@ -20,9 +20,9 @@ A state-of-the-art 16-kit, 3-voice drum machine and generative groove engine for
 ## Navigation and Interface
 The UI consists of 8 pages, navigated via push button with WS2812B RGB LED color indication:
 
-- **1. Red:** Kick (Pot 1: Tune/Pitch, Pot 2: Decay & Punch)
-- **2. Orange:** Snare (Pot 1: Tune/Membrane, Pot 2: Snappy Noise & Decay)
-- **3. Yellow:** Hihat (Pot 1: Color/Tune, Pot 2: Decay & Choke)
+- **1. Red:** Kick (Pot 1: Pitch & Punch Snap / Beater Click Morph, Pot 2: Decay & Analog Saturation Drive)
+- **2. Orange:** Snare (Pot 1: Tune, Shell Tension & Wire Cutoff Morph, Pot 2: Snappy Decay & Woody Rim vs Sizzle Wash)
+- **3. Yellow:** Hihat (Pot 1: Cluster Tuning, Tone & Modern Noise Sizzle Morph, Pot 2: Decay, Choke & Resonant Bloom)
 - **4. Cyan:** Tape Delay (Pot 1: Time / Clock Division, Pot 2: Feedback & Mix)
 - **5. Green:** Plate Reverb (Pot 1: Decay Length, Pot 2: Reverb Mix)
 - **6. Blue:** Master DJ (Pot 1: LP/HP Resonant Filter, Pot 2: Drive & Multi-Stage Wavefold)
