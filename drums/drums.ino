@@ -599,7 +599,7 @@ void updateSynthesisParams() {
             adc_select_input(2);
         } else {
             pinMode(PIN_CV_A2, INPUT);
-            attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, CHANGE);
+            attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, FALLING);
         }
         last_cv_kit = current_kit;
     }
@@ -619,7 +619,7 @@ void setup() {
 
     attachInterrupt(digitalPinToInterrupt(PIN_TRIG_IN1), isr_gpio7, RISING);
     attachInterrupt(digitalPinToInterrupt(PIN_TRIG_IN2), isr_gpio0, RISING);
-    attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(PIN_CV_A2), isr_gpio28, FALLING);
 
     // Load parameters from EEPROM
     EEPROM.begin(256);
